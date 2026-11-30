@@ -100,11 +100,11 @@ CREATE TABLE meetings (
     title             TEXT        NOT NULL,
     original_filename TEXT        NOT NULL,
     file_path         TEXT        NOT NULL,
-    content_hash      TEXT,
+    transcript_hash   TEXT,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_meetings_user_created ON meetings (user_id, created_at DESC);
-CREATE INDEX idx_meetings_user_content_hash ON meetings (user_id, content_hash);
+CREATE UNIQUE INDEX idx_meetings_user_transcript_hash ON meetings (user_id, transcript_hash);
 ```
 
 | Поле | Назначение |
@@ -112,7 +112,7 @@ CREATE INDEX idx_meetings_user_content_hash ON meetings (user_id, content_hash);
 | `title` | Отображаемое название. По умолчанию — `basename(path)` без расширения. |
 | `original_filename` | Имя загруженного файла (аудит). |
 | `file_path` | Путь к сохранённой копии в `MS_UPLOAD_DIR`. Относительный от корня проекта. |
-| `content_hash` | SHA-256 содержимого файла (hex). Используется для дедупликации: повторная загрузка того же файла пользователем возвращает существующую встречу. `NULL` для встреч, созданных до миграции `0003`. |
+| `transcript_hash` | SHA-256 транскрипции (hex). Не даёт сохранить один и тот же текст встречи из двух разных файлов. `NULL` до окончания транскрипции или для встреч, созданных до миграции `0003`. |
 
 `ON DELETE CASCADE` от `users` — упрощает очистку в тестах; в реальной
 эксплуатации удаление пользователя не предусмотрено.
@@ -261,13 +261,15 @@ WHERE status IN ('created', 'transcribed', 'summarized');
 UPDATE processing_tasks
 SET status = 'created', updated_at = now()
 WHERE status = 'processing'
+  AND updated_at < sqlc.arg(cutoff)
 RETURNING id;
 ```
 
 `ListPendingTasks` покрывает три незавершённых статуса: `created` (задача
 ещё не взята), `transcribed` (транскрипция сохранена, но LLM-этап не завершён),
 `summarized` (выжимка сохранена, но нет `completed` — крэш между шагами).
-`ResetStaleProcessing` использует `UPDATE ... RETURNING` — одна операция;
+`ResetStaleProcessing` сбрасывает только задачи, у которых истёк срок владения
+(`updated_at < cutoff`), и использует `UPDATE ... RETURNING` — одна операция;
 в `status_history` не пишет, потому что это восстановление после сбоя,
 а не бизнес-переход.
 

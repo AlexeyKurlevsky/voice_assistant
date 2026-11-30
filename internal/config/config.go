@@ -19,9 +19,11 @@ type Config struct {
 	UploadDir      string
 	MaxUploadBytes int64
 
-	WorkerConcurrency int
-	JobQueueCapacity  int
-	ShutdownTimeout   time.Duration
+	WorkerConcurrency  int
+	JobQueueCapacity   int
+	WorkerPollInterval time.Duration
+	TaskLease          time.Duration
+	ShutdownTimeout    time.Duration
 
 	SpeechTimeout time.Duration
 	LLMTimeout    time.Duration
@@ -67,26 +69,28 @@ func LoadWithOptions(opts LoadOptions) (*Config, error) {
 	}
 
 	c := &Config{
-		DBDSN:             os.Getenv("MS_DB_DSN"),
-		DBMaxConns:        int32(getEnvInt("MS_DB_MAX_CONNS", 10)),
-		MigrateOnStart:    getEnvBool("MS_MIGRATE_ON_START", true),
-		UploadDir:         getEnv("MS_UPLOAD_DIR", "./data/uploads"),
-		MaxUploadBytes:    int64(getEnvInt("MS_MAX_UPLOAD_BYTES", 100*1024*1024)),
-		WorkerConcurrency: getEnvInt("MS_WORKER_CONCURRENCY", 3),
-		JobQueueCapacity:  getEnvInt("MS_JOB_QUEUE_CAPACITY", 100),
-		ShutdownTimeout:   getEnvDuration("MS_SHUTDOWN_TIMEOUT", 10*time.Second),
-		SpeechTimeout:     getEnvDuration("MS_SPEECH_TIMEOUT", 120*time.Second),
-		LLMTimeout:        getEnvDuration("MS_LLM_TIMEOUT", 60*time.Second),
-		SpeechProvider:    getEnv("MS_SPEECH_PROVIDER", "mock"),
-		LLMProvider:       getEnv("MS_LLM_PROVIDER", "mock"),
-		LLMBaseURL:        getEnv("MS_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
-		LLMAPIKey:         os.Getenv("MS_LLM_API_KEY"),
-		LLMModel:          getEnv("MS_LLM_MODEL", ""),
-		MockSpeechDelay:   getEnvDuration("MS_MOCK_SPEECH_DELAY", 2*time.Second),
-		MockLLMDelay:      getEnvDuration("MS_MOCK_LLM_DELAY", 1*time.Second),
-		Token:             token,
-		LogLevel:          getEnv("MS_LOG_LEVEL", "info"),
-		LogFormat:         getEnv("MS_LOG_FORMAT", "text"),
+		DBDSN:              os.Getenv("MS_DB_DSN"),
+		DBMaxConns:         int32(getEnvInt("MS_DB_MAX_CONNS", 10)),
+		MigrateOnStart:     getEnvBool("MS_MIGRATE_ON_START", true),
+		UploadDir:          getEnv("MS_UPLOAD_DIR", "./data/uploads"),
+		MaxUploadBytes:     int64(getEnvInt("MS_MAX_UPLOAD_BYTES", 100*1024*1024)),
+		WorkerConcurrency:  getEnvInt("MS_WORKER_CONCURRENCY", 3),
+		JobQueueCapacity:   getEnvInt("MS_JOB_QUEUE_CAPACITY", 100),
+		WorkerPollInterval: getEnvDuration("MS_WORKER_POLL_INTERVAL", time.Second),
+		TaskLease:          getEnvDuration("MS_TASK_LEASE", 5*time.Minute),
+		ShutdownTimeout:    getEnvDuration("MS_SHUTDOWN_TIMEOUT", 10*time.Second),
+		SpeechTimeout:      getEnvDuration("MS_SPEECH_TIMEOUT", 120*time.Second),
+		LLMTimeout:         getEnvDuration("MS_LLM_TIMEOUT", 60*time.Second),
+		SpeechProvider:     getEnv("MS_SPEECH_PROVIDER", "mock"),
+		LLMProvider:        getEnv("MS_LLM_PROVIDER", "mock"),
+		LLMBaseURL:         getEnv("MS_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+		LLMAPIKey:          os.Getenv("MS_LLM_API_KEY"),
+		LLMModel:           getEnv("MS_LLM_MODEL", ""),
+		MockSpeechDelay:    getEnvDuration("MS_MOCK_SPEECH_DELAY", 2*time.Second),
+		MockLLMDelay:       getEnvDuration("MS_MOCK_LLM_DELAY", 1*time.Second),
+		Token:              token,
+		LogLevel:           getEnv("MS_LOG_LEVEL", "info"),
+		LogFormat:          getEnv("MS_LOG_FORMAT", "text"),
 	}
 
 	if c.DBDSN == "" {
@@ -97,6 +101,12 @@ func LoadWithOptions(opts LoadOptions) (*Config, error) {
 	}
 	if c.JobQueueCapacity <= 0 {
 		return nil, fmt.Errorf("config: MS_JOB_QUEUE_CAPACITY must be > 0")
+	}
+	if c.WorkerPollInterval <= 0 {
+		return nil, fmt.Errorf("config: MS_WORKER_POLL_INTERVAL must be > 0")
+	}
+	if c.TaskLease <= 0 {
+		return nil, fmt.Errorf("config: MS_TASK_LEASE must be > 0")
 	}
 	if c.ShutdownTimeout <= 0 {
 		return nil, fmt.Errorf("config: MS_SHUTDOWN_TIMEOUT must be > 0")

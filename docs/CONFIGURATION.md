@@ -47,12 +47,14 @@
 |---|---|---|---|
 | `MS_WORKER_CONCURRENCY` | нет | `3` | Число воркеров-горутин. Должно быть > 0. |
 | `MS_JOB_QUEUE_CAPACITY` | нет | `100` | Ёмкость канала `jobs`. Должно быть > 0. |
+| `MS_WORKER_POLL_INTERVAL` | нет | `1s` | Интервал опроса БД на новые задачи. Должен быть > 0. |
+| `MS_TASK_LEASE` | нет | `5m` | Срок владения `processing`-задачей; после истечения её можно восстановить. Должен быть > 0. |
 | `MS_SHUTDOWN_TIMEOUT` | нет | `10s` | Максимальное время на graceful shutdown. |
 
 **Связь `WorkerConcurrency` и `JobQueueCapacity`.** Общее число «в полёте»
-задач — `WorkerConcurrency + JobQueueCapacity`. При дефолтах — 103.
-Если `load` вызывается чаще, пользователь получает `ErrQueueFull`
-(exit 3), а задача помечается `failed` с `error_message="queue full"`.
+задач в памяти воркера — `WorkerConcurrency + JobQueueCapacity`. При дефолтах —
+103. Задачи сверх этого остаются в БД и подхватываются следующим опросом,
+поэтому `load` не получает ошибку переполнения.
 
 ### 2.4. Таймауты
 

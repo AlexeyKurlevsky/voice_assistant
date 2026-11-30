@@ -245,11 +245,12 @@ const resetStaleProcessing = `-- name: ResetStaleProcessing :many
 UPDATE processing_tasks
 SET status = 'created', updated_at = now()
 WHERE status = 'processing'
+  AND updated_at < $1
 RETURNING id
 `
 
-func (q *Queries) ResetStaleProcessing(ctx context.Context) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, resetStaleProcessing)
+func (q *Queries) ResetStaleProcessing(ctx context.Context, cutoff time.Time) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, resetStaleProcessing, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -266,4 +267,23 @@ func (q *Queries) ResetStaleProcessing(ctx context.Context) ([]pgtype.UUID, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const setMeetingTranscriptHash = `-- name: SetMeetingTranscriptHash :execrows
+UPDATE meetings
+SET transcript_hash = $2
+WHERE id = $1
+`
+
+type SetMeetingTranscriptHashParams struct {
+	ID             pgtype.UUID
+	TranscriptHash *string
+}
+
+func (q *Queries) SetMeetingTranscriptHash(ctx context.Context, arg SetMeetingTranscriptHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setMeetingTranscriptHash, arg.ID, arg.TranscriptHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

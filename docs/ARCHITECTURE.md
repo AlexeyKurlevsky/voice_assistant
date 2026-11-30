@@ -138,7 +138,7 @@ sequenceDiagram
 `UNIQUE (token_hash)`. Дубликат ловится как `pg`-ошибка `23505` и
 маппится в `domain.ErrAlreadyExists` (см. `repo/user.go`).
 
-### 4.2. Загрузка и постановка в очередь
+### 4.2. Загрузка и создание задачи
 
 ```mermaid
 sequenceDiagram
@@ -147,39 +147,29 @@ sequenceDiagram
     participant MS as MeetingService
     participant FS as UploadDir
     participant MR as MeetingRepo
-    participant Q as WorkerPool
+    participant R as TaskRepo
 
     U->>CLI: load ./audio.mp3
     CLI->>MS: Load(ctx, userID, path)
     MS->>MS: validateFile(path)
-    MS->>MS: sha256(file)
-    MS->>MR: GetByContentHashForUser(userID, hash)
-    alt файл уже загружен
-        MR-->>MS: existing Meeting
-        MS-->>CLI: already loaded (meeting_id, status)
-    else новый файл
     MS->>FS: saveCopy(uploadDir/uuid.mp3)
     MS->>MR: CreateWithTask(ctx, meeting) — транзакция
     MR-->>MS: *Task (status=created)
-    MS->>Q: Enqueue(ctx, task.ID)
-    end
-    alt очередь переполнена
-        Q-->>MS: ErrQueueFull
-        MS->>MR: MarkFailed(ctx, task.ID, "queue full")
-        MS-->>CLI: ошибка
-    else успех
-        Q-->>MS: nil
-        MS-->>CLI: meeting_id, status=created
-    end
+    MS-->>CLI: meeting_id, status=created
 ```
 
-Перед копированием и созданием встречи сервис считает SHA-256 содержимого
-файла и проверяет `GetByContentHashForUser`: если встреча с таким хэшем у
-пользователя уже есть — возвращает её, не создавая новую задачу и не вызывая
-внешние API. Это защищает от повторной траты токенов при повторной загрузке
-того же файла.
+Дедупликация выполняется по содержимому встречи, а не по файлу: воркер после
+транскрипции считает SHA-256 текста и через уникальный индекс
+`(user_id, transcript_hash)` не позволяет сохранить один и тот же текст из
+двух разных файлов. Проигравшая задача помечается `failed` со ссылкой на
+уже обработанную встречу.
 
 ### 4.3. Асинхронная обработка
+
+Обработку выполняет отдельный процесс `voice-assistant worker`: он
+периодически читает незавершённые задачи из БД (`ListPending`) и прогоняет
+их через ограниченный пул (`WorkerPool`). Пользовательские команды
+обработку не запускают.
 
 ```mermaid
 flowchart TD
@@ -267,16 +257,18 @@ domain.ErrQueueFull       → "server busy, try later"      (exit 3)
 - **Worker pool** — `chan uuid.UUID` с буфером `JobQueueCapacity`, `N` горутин-воркеров.
 - **Enqueue** — неблокирующий `select` с `default`; если канал полон —
   `ErrQueueFull` (без создания горутин).
-- **Backpressure** — через переполнение очереди, явная ошибка пользователю.
+- **Backpressure** — не влезающие в канал задачи остаются в БД и
+  подхватываются следующим опросом воркера; пользователь `load` не блокируется.
 - **Per-task context** — `context.WithTimeout` на каждый шаг (`SpeechTimeout`, `LLMTimeout`).
 - **Graceful shutdown** — `signal.NotifyContext` → отмена корневого →
   воркеры дочитывают канал → `close(jobs)` → `wg.Wait()` с дедлайном
   `ShutdownTimeout`. Контекст воркеров отменяется **после** `wg.Wait`
   (нормальный сценарий) либо принудительно, если `ShutdownTimeout` истёк.
   Затем — `pgxpool.Close()`.
-- **Recovery** — `ResetStaleProcessing` + `ListPending` на старте команды
-  `load` (единственной, которая инициирует новую работу). Read-only команды
-  (`start`, `list`, `status`, `get`) recovery не запускают.
+- **Recovery** — `ResetStaleProcessing(cutoff)` + `ListPending` на старте
+  команды `worker`. Сбрасываются только `processing`-задачи, у которых истёк
+  срок владения (`updated_at < now() - MS_TASK_LEASE`), поэтому свежая работа
+  другого воркера не затирается. Read-only команды recovery не запускают.
 
 Проверки качества:
 - `go test -race ./...`;

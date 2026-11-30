@@ -79,6 +79,23 @@ func TestLoad_RequiresToken(t *testing.T) {
 	}
 }
 
+func TestHelpDoesNotLeakToken(t *testing.T) {
+	const secret = "very-secret-session-token"
+	deps := &Deps{UserService: application.NewUserService(&fakeUserRepo{})}
+	root := NewRoot(deps, secret)
+	out := &bytes.Buffer{}
+	root.SetOut(out)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"--help"})
+
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if strings.Contains(out.String(), secret) {
+		t.Errorf("help output leaks the default token: %q", out.String())
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	root, _ := newTestRoot()
 	root.SetArgs([]string{"bogus"})

@@ -23,4 +23,8 @@ var (
 
 	// ErrAlreadyExists — дубликат. Зарезервировано, пока не используется.
 	ErrAlreadyExists = errors.New("already exists")
+
+	// ErrDuplicate — найден дубликат содержимого встречи (одинаковая
+	// транскрипция у другого файла пользователя).
+	ErrDuplicate = errors.New("duplicate meeting content")
 )

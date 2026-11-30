@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/AlexeyKurlevsky/voice_assistant/internal/domain"
@@ -25,8 +27,9 @@ func NewTaskRepo(pool *pgxpool.Pool) *TaskRepo {
 }
 
 // MarkProcessing — переход created → processing.
-// Если задача уже не в created — no-op (не ошибка).
-func (r *TaskRepo) MarkProcessing(ctx context.Context, taskID uuid.UUID) error {
+// Возвращает true, если именно этот вызов захватил задачу (UPDATE затронул
+// строку). Если задача уже захвачена другим воркером — (false, nil).
+func (r *TaskRepo) MarkProcessing(ctx context.Context, taskID uuid.UUID) (bool, error) {
 	return r.transition(ctx, taskID,
 		func(q *sqlcgen.Queries) (int64, error) {
 			return q.MarkTaskProcessing(ctx, toPgUUID(taskID))
@@ -38,12 +41,13 @@ func (r *TaskRepo) MarkProcessing(ctx context.Context, taskID uuid.UUID) error {
 // MarkCompleted — переход summarized → completed.
 // Если задача уже не в summarized — no-op.
 func (r *TaskRepo) MarkCompleted(ctx context.Context, taskID uuid.UUID) error {
-	return r.transition(ctx, taskID,
+	_, err := r.transition(ctx, taskID,
 		func(q *sqlcgen.Queries) (int64, error) {
 			return q.MarkTaskCompleted(ctx, toPgUUID(taskID))
 		},
 		domain.StatusCompleted,
 	)
+	return err
 }
 
 // MarkFailed — перевод в failed. Не трогает терминальные статусы:
@@ -88,16 +92,17 @@ func (r *TaskRepo) MarkFailed(ctx context.Context, taskID uuid.UUID, errMsg stri
 
 // transition — общий путь для «UPDATE status + INSERT history».
 // Если UPDATE не затронул ни одной строки (задача уже в другом статусе),
-// история не пишется — это no-op, не ошибка.
+// история не пишется — это no-op, не ошибка. Возвращает true, если UPDATE
+// реально затронул строку.
 func (r *TaskRepo) transition(
 	ctx context.Context,
 	taskID uuid.UUID,
 	doUpdate func(q *sqlcgen.Queries) (int64, error),
 	newStatus domain.Status,
-) error {
+) (bool, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("task_repo.transition: begin: %w", err)
+		return false, fmt.Errorf("task_repo.transition: begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
@@ -105,33 +110,32 @@ func (r *TaskRepo) transition(
 
 	rows, err := doUpdate(qtx)
 	if err != nil {
-		return fmt.Errorf("task_repo.transition: update: %w", err)
+		return false, fmt.Errorf("task_repo.transition: update: %w", err)
 	}
 	if rows == 0 {
 		if err := tx.Commit(ctx); err != nil {
-			return fmt.Errorf("task_repo.transition: commit no-op: %w", err)
+			return false, fmt.Errorf("task_repo.transition: commit no-op: %w", err)
 		}
-		return nil
+		return false, nil
 	}
 
 	if err := qtx.InsertStatusHistory(ctx, sqlcgen.InsertStatusHistoryParams{
 		TaskID: toPgUUID(taskID),
 		Status: string(newStatus),
 	}); err != nil {
-		return fmt.Errorf("task_repo.transition: insert history: %w", err)
+		return false, fmt.Errorf("task_repo.transition: insert history: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("task_repo.transition: commit: %w", err)
+		return false, fmt.Errorf("task_repo.transition: commit: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // SaveTranscriptionAndMarkTranscribed: INSERT transcriptions +
-// UPDATE status processing → transcribed + history.
-// Идемпотентен: повторный INSERT — no-op (ON CONFLICT DO NOTHING),
-// повторный UPDATE — 0 строк, история не пишется.
-func (r *TaskRepo) SaveTranscriptionAndMarkTranscribed(ctx context.Context, taskID uuid.UUID, text string) error {
+// UPDATE meetings.transcript_hash + UPDATE status processing → transcribed + history.
+// Если у пользователя уже есть встреча с такой транскрипцией — ErrDuplicate.
+func (r *TaskRepo) SaveTranscriptionAndMarkTranscribed(ctx context.Context, taskID uuid.UUID, text, transcriptHash string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("task_repo.SaveTranscription: begin: %w", err)
@@ -146,6 +150,17 @@ func (r *TaskRepo) SaveTranscriptionAndMarkTranscribed(ctx context.Context, task
 			return domain.ErrNotFound
 		}
 		return fmt.Errorf("task_repo.SaveTranscription: get task: %w", err)
+	}
+
+	if _, err := qtx.SetMeetingTranscriptHash(ctx, sqlcgen.SetMeetingTranscriptHashParams{
+		ID:             t.MeetingID,
+		TranscriptHash: &transcriptHash,
+	}); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.ErrDuplicate
+		}
+		return fmt.Errorf("task_repo.SaveTranscription: set transcript hash: %w", err)
 	}
 
 	if err := qtx.InsertTranscription(ctx, sqlcgen.InsertTranscriptionParams{
@@ -282,9 +297,10 @@ func (r *TaskRepo) ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]d
 	return out, nil
 }
 
-// ResetStaleProcessing — recovery: processing → created, возвращает task_id[].
-func (r *TaskRepo) ResetStaleProcessing(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := r.q.ResetStaleProcessing(ctx)
+// ResetStaleProcessing — recovery: сбрасывает processing → created только
+// задачи, у которых истёк срок владения (updated_at < cutoff). Возвращает id.
+func (r *TaskRepo) ResetStaleProcessing(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) {
+	rows, err := r.q.ResetStaleProcessing(ctx, cutoff)
 	if err != nil {
 		return nil, fmt.Errorf("task_repo.ResetStaleProcessing: %w", err)
 	}

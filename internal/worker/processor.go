@@ -4,6 +4,9 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -85,8 +88,14 @@ func process(
 
 	// created → processing
 	if task.Status == domain.StatusCreated {
-		if err := taskRepo.MarkProcessing(ctx, taskID); err != nil {
+		claimed, err := taskRepo.MarkProcessing(ctx, taskID)
+		if err != nil {
 			return fmt.Errorf("worker: mark processing: %w", err)
+		}
+		if !claimed {
+			// Задачу уже захватил другой воркер — не дублируем вызов провайдера.
+			log.Info("worker: task already claimed by another worker, skip", "task_id", taskID)
+			return nil
 		}
 		task.Status = domain.StatusProcessing
 	}
@@ -118,7 +127,21 @@ func process(
 			return fail(ctx, taskRepo, taskID, fmt.Errorf("speech: %w", err), log)
 		}
 
-		if err := taskRepo.SaveTranscriptionAndMarkTranscribed(ctx, taskID, transcript); err != nil {
+		transcriptHash := sha256hex(transcript)
+		if err := taskRepo.SaveTranscriptionAndMarkTranscribed(ctx, taskID, transcript, transcriptHash); err != nil {
+			if errors.Is(err, domain.ErrDuplicate) {
+				// Одинаковый текст встречи уже сохранён у пользователя — не тратим
+				// LLM повторно. Текущую копию файла больше не храним.
+				_ = os.Remove(filePath)
+				existing, gerr := meetingRepo.GetByTranscriptHashForUser(ctx, meeting.UserID, transcriptHash)
+				if gerr != nil {
+					log.Warn("worker: duplicate transcript, resolve existing meeting",
+						"task_id", taskID, "err", gerr)
+					return fail(ctx, taskRepo, taskID, errors.New("duplicate transcript"), log)
+				}
+				return fail(ctx, taskRepo, taskID,
+					fmt.Errorf("duplicate transcript of meeting %s", existing.ID), log)
+			}
 			return fail(ctx, taskRepo, taskID, fmt.Errorf("save transcription: %w", err), log)
 		}
 
@@ -148,6 +171,12 @@ func process(
 
 	log.Info("worker: task completed", "task_id", taskID, "meeting_id", meeting.ID)
 	return nil
+}
+
+// sha256hex возвращает SHA-256 строки в hex (64 символа).
+func sha256hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // fail помечает задачу failed с отдельным контекстом (переживает уже

@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -46,9 +47,9 @@ type MeetingRepo interface {
 	// «нет», и для «чужая»).
 	GetByIDForUser(ctx context.Context, meetingID, userID uuid.UUID) (*domain.Meeting, error)
 
-	// GetByContentHashForUser — встреча пользователя по SHA-256 содержимого.
-	// ErrNotFound, если встречи с таким хэшем нет.
-	GetByContentHashForUser(ctx context.Context, userID uuid.UUID, contentHash string) (*domain.Meeting, error)
+	// GetByTranscriptHashForUser — встреча пользователя по SHA-256 транскрипции.
+	// ErrNotFound, если встречи с такой транскрипцией нет.
+	GetByTranscriptHashForUser(ctx context.Context, userID uuid.UUID, transcriptHash string) (*domain.Meeting, error)
 
 	// GetByTaskID — для фонового processor'а; без проверки прав.
 	GetByTaskID(ctx context.Context, taskID uuid.UUID) (*domain.Meeting, error)
@@ -66,27 +67,24 @@ type MeetingRepo interface {
 // TaskRepo — задачи обработки. Все переходы атомарны (транзакция 2–транзакция 6),
 // включают запись в status_history.
 type TaskRepo interface {
-	MarkProcessing(ctx context.Context, taskID uuid.UUID) error                                   // транзакция 2
-	SaveTranscriptionAndMarkTranscribed(ctx context.Context, taskID uuid.UUID, text string) error // транзакция 3
-	SaveSummaryAndMarkSummarized(ctx context.Context, taskID uuid.UUID, text string) error        // транзакция 4
-	MarkCompleted(ctx context.Context, taskID uuid.UUID) error                                    // транзакция 5
-	MarkFailed(ctx context.Context, taskID uuid.UUID, errMsg string) error                        // транзакция 6
+	// MarkProcessing — транзакция 2. Возвращает true, если именно этот вызов
+	// захватил задачу (иначе её уже забрал другой воркер).
+	MarkProcessing(ctx context.Context, taskID uuid.UUID) (bool, error)
+	SaveTranscriptionAndMarkTranscribed(ctx context.Context, taskID uuid.UUID, text, transcriptHash string) error // транзакция 3
+	SaveSummaryAndMarkSummarized(ctx context.Context, taskID uuid.UUID, text string) error                        // транзакция 4
+	MarkCompleted(ctx context.Context, taskID uuid.UUID) error                                                    // транзакция 5
+	MarkFailed(ctx context.Context, taskID uuid.UUID, errMsg string) error                                        // транзакция 6
 
 	GetByID(ctx context.Context, taskID uuid.UUID) (*domain.Task, error)
 	GetByMeetingIDForUser(ctx context.Context, meetingID, userID uuid.UUID) (*domain.Task, error)
 	ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]domain.StatusChange, error)
 
-	// ResetStaleProcessing — на старте: processing → created, без записи
-	// в history (это recovery, не бизнес-переход).
-	ResetStaleProcessing(ctx context.Context) ([]uuid.UUID, error)
+	// ResetStaleProcessing — recovery: processing → created только для задач,
+	// у которых истёк срок владения (updated_at < cutoff). Без записи в
+	// history — это восстановление, а не бизнес-переход.
+	ResetStaleProcessing(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error)
 
 	ListPending(ctx context.Context) ([]uuid.UUID, error)
-}
-
-// Enqueuer — постановка задачи в очередь. Не блокируется:
-// при переполнении возвращает domain.ErrQueueFull.
-type Enqueuer interface {
-	Enqueue(ctx context.Context, taskID uuid.UUID) error
 }
 
 // SpeechClient — абстракция распознавания речи.

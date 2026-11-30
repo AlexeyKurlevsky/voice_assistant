@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,6 +47,28 @@ func TestWorkerPool_Enqueue_AfterStop(t *testing.T) {
 
 	if err := pool.Enqueue(ctx, uuid.New()); !errors.Is(err, domain.ErrQueueFull) {
 		t.Fatalf("err = %v, want ErrQueueFull", err)
+	}
+}
+
+func TestWorkerPool_ConcurrentEnqueueStop(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 1000; i++ {
+		pool := NewWorkerPool(1, 1, noopProcess, discardLogger())
+		pool.Start(ctx)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				_ = pool.Enqueue(ctx, uuid.New())
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			_ = pool.Stop(ctx)
+		}()
+		wg.Wait()
 	}
 }
 

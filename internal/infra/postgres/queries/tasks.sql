@@ -14,6 +14,11 @@ FROM processing_tasks t
 JOIN meetings m ON m.id = t.meeting_id
 WHERE t.meeting_id = $1 AND m.user_id = $2;
 
+-- name: SetMeetingTranscriptHash :execrows
+UPDATE meetings
+SET transcript_hash = $2
+WHERE id = $1;
+
 -- name: MarkTaskProcessing :execrows
 UPDATE processing_tasks
 SET status = 'processing', attempts = attempts + 1, updated_at = now()
@@ -53,6 +58,7 @@ ORDER BY created_at ASC;
 UPDATE processing_tasks
 SET status = 'created', updated_at = now()
 WHERE status = 'processing'
+  AND updated_at < sqlc.arg(cutoff)
 RETURNING id;
 
 -- name: ListPendingTasks :many

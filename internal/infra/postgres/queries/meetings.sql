@@ -1,12 +1,12 @@
 -- name: CreateMeeting :one
-INSERT INTO meetings (user_id, title, original_filename, file_path, content_hash)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO meetings (user_id, title, original_filename, file_path)
+VALUES ($1, $2, $3, $4)
 RETURNING id, user_id, title, original_filename, file_path, created_at;
 
--- name: GetMeetingByContentHashForUser :one
+-- name: GetMeetingByTranscriptHashForUser :one
 SELECT id, user_id, title, original_filename, file_path, created_at
 FROM meetings
-WHERE user_id = $1 AND content_hash = $2
+WHERE user_id = $1 AND transcript_hash = $2
 LIMIT 1;
 
 -- name: ListMeetingsByUser :many

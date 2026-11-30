@@ -41,7 +41,6 @@ func (r *MeetingRepo) CreateWithTask(ctx context.Context, m *domain.Meeting) (*d
 		Title:            m.Title,
 		OriginalFilename: m.OriginalFilename,
 		FilePath:         m.FilePath,
-		ContentHash:      &m.ContentHash,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("meeting_repo.CreateWithTask: insert meeting: %w", err)
@@ -78,18 +77,18 @@ func (r *MeetingRepo) CreateWithTask(ctx context.Context, m *domain.Meeting) (*d
 	}, nil
 }
 
-// GetByContentHashForUser — встреча пользователя по SHA-256 содержимого.
-// ErrNotFound, если встречи с таким хэшем нет.
-func (r *MeetingRepo) GetByContentHashForUser(ctx context.Context, userID uuid.UUID, contentHash string) (*domain.Meeting, error) {
-	row, err := r.q.GetMeetingByContentHashForUser(ctx, sqlcgen.GetMeetingByContentHashForUserParams{
-		UserID:      toPgUUID(userID),
-		ContentHash: &contentHash,
+// GetByTranscriptHashForUser — встреча пользователя по SHA-256 транскрипции.
+// ErrNotFound, если встречи с такой транскрипцией нет.
+func (r *MeetingRepo) GetByTranscriptHashForUser(ctx context.Context, userID uuid.UUID, transcriptHash string) (*domain.Meeting, error) {
+	row, err := r.q.GetMeetingByTranscriptHashForUser(ctx, sqlcgen.GetMeetingByTranscriptHashForUserParams{
+		UserID:         toPgUUID(userID),
+		TranscriptHash: &transcriptHash,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, domain.ErrNotFound
 		}
-		return nil, fmt.Errorf("meeting_repo.GetByContentHashForUser: %w", err)
+		return nil, fmt.Errorf("meeting_repo.GetByTranscriptHashForUser: %w", err)
 	}
 	return &domain.Meeting{
 		ID:               toUUID(row.ID),

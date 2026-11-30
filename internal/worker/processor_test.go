@@ -22,34 +22,45 @@ func discardLogger() *slog.Logger {
 }
 
 type fakeTaskRepo struct {
-	task               *domain.Task
-	processingCalled   bool
-	transcribedSaved   string
-	summarizedSaved    string
-	completedCalled    bool
-	failedCalled       bool
-	failedMsg          string
-	markProcessingErr  error
-	markFailedErr      error
-	markTranscribedErr error
-	markSummarizedErr  error
-	markCompletedErr   error
+	task                   *domain.Task
+	processingCalled       bool
+	transcribedSaved       string
+	transcribedHash        string
+	summarizedSaved        string
+	completedCalled        bool
+	failedCalled           bool
+	failedMsg              string
+	markProcessingErr      error
+	markFailedErr          error
+	markTranscribedErr     error
+	markSummarizedErr      error
+	markCompletedErr       error
+	markProcessingClaim    bool
+	markProcessingClaimSet bool
 }
 
-func (f *fakeTaskRepo) MarkProcessing(_ context.Context, _ uuid.UUID) error {
+func (f *fakeTaskRepo) MarkProcessing(_ context.Context, _ uuid.UUID) (bool, error) {
 	f.processingCalled = true
 	if f.markProcessingErr != nil {
-		return f.markProcessingErr
+		return false, f.markProcessingErr
+	}
+	claimed := true
+	if f.markProcessingClaimSet {
+		claimed = f.markProcessingClaim
+	}
+	if !claimed {
+		return false, nil
 	}
 	f.task.Status = domain.StatusProcessing
-	return nil
+	return true, nil
 }
 
-func (f *fakeTaskRepo) SaveTranscriptionAndMarkTranscribed(_ context.Context, _ uuid.UUID, text string) error {
+func (f *fakeTaskRepo) SaveTranscriptionAndMarkTranscribed(_ context.Context, _ uuid.UUID, text, transcriptHash string) error {
 	if f.markTranscribedErr != nil {
 		return f.markTranscribedErr
 	}
 	f.transcribedSaved = text
+	f.transcribedHash = transcriptHash
 	f.task.Status = domain.StatusTranscribed
 	return nil
 }
@@ -97,44 +108,55 @@ func (f *fakeTaskRepo) ListStatusHistory(_ context.Context, _ uuid.UUID) ([]doma
 	return nil, nil
 }
 
-func (f *fakeTaskRepo) ResetStaleProcessing(_ context.Context) ([]uuid.UUID, error) {
+func (f *fakeTaskRepo) ResetStaleProcessing(_ context.Context, _ time.Time) ([]uuid.UUID, error) {
 	return nil, nil
 }
 
 func (f *fakeTaskRepo) ListPending(_ context.Context) ([]uuid.UUID, error) { return nil, nil }
 
 type fakeMeetingRepo struct {
-	meeting    *domain.Meeting
-	transcript string
+	meeting                  *domain.Meeting
+	transcript               string
+	existingByTranscriptHash *domain.Meeting
 }
 
 func (f *fakeMeetingRepo) CreateWithTask(_ context.Context, _ *domain.Meeting) (*domain.Task, error) {
 	return nil, nil
 }
+
 func (f *fakeMeetingRepo) ListByUser(_ context.Context, _ uuid.UUID, _, _ int) ([]domain.MeetingListItem, error) {
 	return nil, nil
 }
+
 func (f *fakeMeetingRepo) GetByIDForUser(_ context.Context, _, _ uuid.UUID) (*domain.Meeting, error) {
 	return f.meeting, nil
 }
+
 func (f *fakeMeetingRepo) GetByTaskID(_ context.Context, _ uuid.UUID) (*domain.Meeting, error) {
 	if f.meeting == nil {
 		return nil, domain.ErrNotFound
 	}
 	return f.meeting, nil
 }
-func (f *fakeMeetingRepo) GetByContentHashForUser(_ context.Context, _ uuid.UUID, _ string) (*domain.Meeting, error) {
-	return nil, domain.ErrNotFound
+
+func (f *fakeMeetingRepo) GetByTranscriptHashForUser(_ context.Context, _ uuid.UUID, _ string) (*domain.Meeting, error) {
+	if f.existingByTranscriptHash == nil {
+		return nil, domain.ErrNotFound
+	}
+	return f.existingByTranscriptHash, nil
 }
+
 func (f *fakeMeetingRepo) GetTranscript(_ context.Context, _, _ uuid.UUID) (string, error) {
 	if f.transcript == "" {
 		return "", domain.ErrNotFound
 	}
 	return f.transcript, nil
 }
+
 func (f *fakeMeetingRepo) GetSummary(_ context.Context, _, _ uuid.UUID) (string, error) {
 	return "", domain.ErrNotFound
 }
+
 func (f *fakeMeetingRepo) Search(_ context.Context, _ uuid.UUID, _ string) ([]domain.SearchHit, error) {
 	return nil, nil
 }
@@ -207,6 +229,57 @@ func TestProcessor_HappyPath(t *testing.T) {
 	}
 	if speech.called != 1 || llm.called != 1 {
 		t.Errorf("calls = speech:%d llm:%d", speech.called, llm.called)
+	}
+}
+
+func TestProcessor_SkipsIfAlreadyClaimed(t *testing.T) {
+	taskID := uuid.New()
+	taskRepo := &fakeTaskRepo{
+		task:                   &domain.Task{ID: taskID, Status: domain.StatusCreated},
+		markProcessingClaim:    false,
+		markProcessingClaimSet: true,
+	}
+	meetingRepo := &fakeMeetingRepo{
+		meeting: &domain.Meeting{ID: uuid.New(), UserID: uuid.New(), FilePath: "meeting.txt", OriginalFilename: "meeting.txt"},
+	}
+	speech := &fakeSpeech{}
+	llm := &fakeLLM{}
+
+	proc, _ := setupProcessor(t, taskRepo, meetingRepo, speech, llm)
+	if err := proc(context.Background(), taskID); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if speech.called != 0 || llm.called != 0 {
+		t.Errorf("external calls must be 0 when not claimed, speech=%d llm=%d", speech.called, llm.called)
+	}
+	if taskRepo.transcribedSaved != "" || taskRepo.summarizedSaved != "" || taskRepo.completedCalled {
+		t.Error("task must not be processed when another worker claimed it")
+	}
+}
+
+func TestProcessor_DuplicateTranscriptMarksFailed(t *testing.T) {
+	existingID := uuid.New()
+	taskID := uuid.New()
+	taskRepo := &fakeTaskRepo{
+		task:               &domain.Task{ID: taskID, Status: domain.StatusCreated},
+		markTranscribedErr: domain.ErrDuplicate,
+	}
+	meetingRepo := &fakeMeetingRepo{
+		meeting:                  &domain.Meeting{ID: uuid.New(), UserID: uuid.New(), FilePath: "meeting.txt", OriginalFilename: "meeting.txt"},
+		existingByTranscriptHash: &domain.Meeting{ID: existingID, UserID: uuid.New()},
+	}
+	speech := &fakeSpeech{text: "уже сохранённый текст"}
+	llm := &fakeLLM{}
+
+	proc, _ := setupProcessor(t, taskRepo, meetingRepo, speech, llm)
+	if err := proc(context.Background(), taskID); err == nil {
+		t.Fatal("expected duplicate error")
+	}
+	if !taskRepo.failedCalled || !strings.Contains(taskRepo.failedMsg, existingID.String()) {
+		t.Errorf("failedCalled=%v msg=%q, want reference to %s", taskRepo.failedCalled, taskRepo.failedMsg, existingID)
+	}
+	if llm.called != 0 {
+		t.Errorf("LLM must not be called for duplicate transcript, called=%d", llm.called)
 	}
 }
 

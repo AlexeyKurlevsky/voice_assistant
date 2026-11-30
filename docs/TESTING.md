@@ -39,12 +39,12 @@ Unit-тесты работают с интерфейсами `application.*Repo`
 | Пакет | Что проверяется |
 |---|---|
 | `internal/domain` | `Status.IsValid`, `Status.IsTerminal` |
-| `internal/application` | `UserService` (Register, валидация external_id, Auth, Rotate); `MeetingService` (Load: успех/файл не найден/расширение/переполнение очереди, нормализация пагинации, пустой find, transcript); `ChatService` (completed-гейт, пустой вопрос, not found, ошибка LLM); `WorkerPool` (enqueue успех/полный/после Stop, идемпотентность Stop, лимит параллелизма) |
+| `internal/application` | `UserService` (Register, валидация external_id, Auth, Rotate); `MeetingService` (Load: успех/файл не найден/расширение, нормализация пагинации, пустой find, transcript); `ChatService` (completed-гейт, пустой вопрос, not found, ошибка LLM); `WorkerPool` (enqueue успех/полный/после Stop, конкурентный Enqueue+Stop, идемпотентность Stop, лимит параллелизма) |
 | `internal/config` | дефолты, обязательный DSN, невалидный провайдер, обязательные `MS_LLM_API_KEY`/`MS_LLM_MODEL`, `MS_WORKER_CONCURRENCY` |
 | `internal/infra/speech` | mock: `.txt`, `.json`, `fail`, аудио-заглушка, отмена контекста |
 | `internal/infra/llm` | mock (`Summarize`/`Answer`, пустые входы, отмена); `OpenAICompat` (`httptest`: тело запроса, Bearer, ошибка API, пустые choices, отмена до/во время запроса, валидация, выбор провайдера) |
-| `internal/worker` | полный pipeline, ошибка speech → failed, recovery из `summarized`/`transcribed`, пропуск терминальных |
-| `internal/cli` | `start` (успех и без `--user`), `load` без токена, неизвестная команда |
+| `internal/worker` | полный pipeline, ошибка speech → failed, дубликат транскрипции → failed со ссылкой на исходную встречу, recovery из `summarized`/`transcribed`, пропуск терминальных |
+| `internal/cli` | `start` (успех и без `--user`), `load` без токена, `--help` не раскрывает токен, неизвестная команда |
 
 Запуск:
 
@@ -99,6 +99,8 @@ go test -race ./...
 
 - `TestWorkerPool_LimitConcurrency` — атомарный счётчик подтверждает,
   что одновременно работает не больше `WorkerConcurrency` задач.
+- `TestWorkerPool_ConcurrentEnqueueStop` — проверяет, что конкурентные
+  `Enqueue` и `Stop` не паникуют (закрытие канала синхронизировано с отправкой).
 - отмена контекста: `TestMock_RespectsContext` (speech/llm),
   `TestOpenAICompat_ContextCanceled` и `TestOpenAICompat_ContextCanceledMidFlight`.
 - `TestWorkerPool_Stop_Idempotent`, `TestWorkerPool_Enqueue_AfterStop`.

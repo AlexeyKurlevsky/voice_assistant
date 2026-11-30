@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 
 	"github.com/google/uuid"
 
@@ -31,7 +30,8 @@ type WorkerPool struct {
 	wg       sync.WaitGroup
 	cancel   context.CancelFunc
 	stopOnce sync.Once
-	stopped  atomic.Bool
+	mu       sync.Mutex
+	stopped  bool
 }
 
 // NewWorkerPool: n — параллелизм (config.WorkerConcurrency),
@@ -64,7 +64,11 @@ func (p *WorkerPool) Enqueue(ctx context.Context, taskID uuid.UUID) error {
 		return ctx.Err()
 	default:
 	}
-	if p.stopped.Load() {
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.stopped {
 		return domain.ErrQueueFull
 	}
 	select {
@@ -81,8 +85,10 @@ func (p *WorkerPool) Enqueue(ctx context.Context, taskID uuid.UUID) error {
 // Идемпотентен.
 func (p *WorkerPool) Stop(ctx context.Context) error {
 	p.stopOnce.Do(func() {
-		p.stopped.Store(true)
+		p.mu.Lock()
+		p.stopped = true
 		close(p.jobs)
+		p.mu.Unlock()
 	})
 
 	done := make(chan struct{})

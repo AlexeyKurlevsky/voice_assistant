@@ -18,27 +18,16 @@ func writeBenchFile(b *testing.B, size int64) string {
 	return path
 }
 
-func BenchmarkFileSHA256(b *testing.B) {
-	path := writeBenchFile(b, 1<<20) // 1 MiB
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := fileSHA256(path); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 func BenchmarkMeetingService_Load(b *testing.B) {
 	svc := NewMeetingService(
-		&fakeMeetingRepo{}, &fakeTaskRepo{}, &fakeEnqueuer{},
+		&fakeMeetingRepo{}, &fakeTaskRepo{},
 		b.TempDir(), 100<<20, discardLogger(),
 	)
 	path := writeBenchFile(b, 1<<20)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, _, err := svc.Load(context.Background(), uuid.New(), path); err != nil {
+		if _, _, err := svc.Load(context.Background(), uuid.New(), path); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -15,6 +15,7 @@ type Deps struct {
 	UserService    *application.UserService
 	MeetingService *application.MeetingService
 	ChatService    *application.ChatService
+	Worker         *application.Worker
 }
 
 // NewRoot собирает корневую команду и все подкоманды.
@@ -54,11 +55,19 @@ func NewRoot(deps *Deps, defaultToken string) *cobra.Command {
 				return nil
 			}
 
-			if strings.TrimSpace(token) == "" {
+			if name == "worker" {
+				return nil
+			}
+
+			tokenValue := strings.TrimSpace(token)
+			if tokenValue == "" {
+				tokenValue = strings.TrimSpace(defaultToken)
+			}
+			if tokenValue == "" {
 				return fmt.Errorf("%w: --token is required (or set MS_TOKEN / ~/.voice-assistant-token)", domain.ErrInvalidArgument)
 			}
 
-			u, err := deps.UserService.Authenticate(cmd.Context(), token)
+			u, err := deps.UserService.Authenticate(cmd.Context(), tokenValue)
 			if err != nil {
 				return err
 			}
@@ -68,7 +77,7 @@ func NewRoot(deps *Deps, defaultToken string) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&userID, "user", "", "external_id (только для start)")
-	root.PersistentFlags().StringVar(&token, "token", defaultToken,
+	root.PersistentFlags().StringVar(&token, "token", "",
 		"session-токен (или MS_TOKEN / ~/.voice-assistant-token)")
 	root.PersistentFlags().BoolVar(&jsonOut, "json", false, "вывод в JSON")
 
@@ -82,6 +91,9 @@ func NewRoot(deps *Deps, defaultToken string) *cobra.Command {
 		newFindCmd(deps, &userID, &jsonOut),
 		newChatCmd(deps, &userID, &jsonOut),
 	)
+	if deps != nil && deps.Worker != nil {
+		root.AddCommand(newWorkerCmd(deps.Worker))
+	}
 
 	return root
 }

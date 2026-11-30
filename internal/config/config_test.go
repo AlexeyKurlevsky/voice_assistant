@@ -26,6 +26,12 @@ func TestLoad_Defaults(t *testing.T) {
 	if c.JobQueueCapacity != 100 {
 		t.Errorf("JobQueueCapacity = %d, want 100", c.JobQueueCapacity)
 	}
+	if c.WorkerPollInterval != time.Second {
+		t.Errorf("WorkerPollInterval = %s, want 1s", c.WorkerPollInterval)
+	}
+	if c.TaskLease != 5*time.Minute {
+		t.Errorf("TaskLease = %s, want 5m", c.TaskLease)
+	}
 	if c.ShutdownTimeout != 10*time.Second {
 		t.Errorf("ShutdownTimeout = %s", c.ShutdownTimeout)
 	}
@@ -82,6 +88,13 @@ func TestLoad_OpenRouterRequiresKeyAndModel(t *testing.T) {
 func TestLoad_InvalidConcurrency(t *testing.T) {
 	_, err := loadTestConfig(t, map[string]string{"MS_WORKER_CONCURRENCY": "0"})
 	if err == nil || !strings.Contains(err.Error(), "MS_WORKER_CONCURRENCY") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoad_InvalidLease(t *testing.T) {
+	_, err := loadTestConfig(t, map[string]string{"MS_TASK_LEASE": "0s"})
+	if err == nil || !strings.Contains(err.Error(), "MS_TASK_LEASE") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

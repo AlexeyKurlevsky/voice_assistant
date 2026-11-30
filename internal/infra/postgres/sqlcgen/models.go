@@ -25,7 +25,7 @@ type Meeting struct {
 	Title            string
 	OriginalFilename string
 	FilePath         string
-	ContentHash      *string
+	TranscriptHash   *string
 	CreatedAt        time.Time
 }
 

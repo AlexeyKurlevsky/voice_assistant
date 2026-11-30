@@ -16,17 +16,17 @@ import (
 )
 
 type fakeMeetingRepo struct {
-	createErr      error
-	created        *domain.Meeting
-	list           []domain.MeetingListItem
-	listLimit      int
-	listOffset     int
-	byID           *domain.Meeting
-	byTaskID       *domain.Meeting
-	existingByHash *domain.Meeting
-	transcript     string
-	summary        string
-	search         []domain.SearchHit
+	createErr                error
+	created                  *domain.Meeting
+	list                     []domain.MeetingListItem
+	listLimit                int
+	listOffset               int
+	byID                     *domain.Meeting
+	byTaskID                 *domain.Meeting
+	existingByTranscriptHash *domain.Meeting
+	transcript               string
+	summary                  string
+	search                   []domain.SearchHit
 }
 
 func (f *fakeMeetingRepo) CreateWithTask(_ context.Context, m *domain.Meeting) (*domain.Task, error) {
@@ -59,11 +59,11 @@ func (f *fakeMeetingRepo) GetByTaskID(_ context.Context, _ uuid.UUID) (*domain.M
 	return f.byTaskID, nil
 }
 
-func (f *fakeMeetingRepo) GetByContentHashForUser(_ context.Context, _ uuid.UUID, _ string) (*domain.Meeting, error) {
-	if f.existingByHash == nil {
+func (f *fakeMeetingRepo) GetByTranscriptHashForUser(_ context.Context, _ uuid.UUID, _ string) (*domain.Meeting, error) {
+	if f.existingByTranscriptHash == nil {
 		return nil, domain.ErrNotFound
 	}
-	return f.existingByHash, nil
+	return f.existingByTranscriptHash, nil
 }
 
 func (f *fakeMeetingRepo) GetTranscript(_ context.Context, _, _ uuid.UUID) (string, error) {
@@ -90,10 +90,14 @@ type fakeTaskRepo struct {
 	markFailedMsg    string
 }
 
-func (f *fakeTaskRepo) MarkProcessing(_ context.Context, _ uuid.UUID) error { return nil }
-func (f *fakeTaskRepo) SaveTranscriptionAndMarkTranscribed(_ context.Context, _ uuid.UUID, _ string) error {
+func (f *fakeTaskRepo) MarkProcessing(_ context.Context, _ uuid.UUID) (bool, error) {
+	return true, nil
+}
+
+func (f *fakeTaskRepo) SaveTranscriptionAndMarkTranscribed(_ context.Context, _ uuid.UUID, _, _ string) error {
 	return nil
 }
+
 func (f *fakeTaskRepo) SaveSummaryAndMarkSummarized(_ context.Context, _ uuid.UUID, _ string) error {
 	return nil
 }
@@ -103,38 +107,29 @@ func (f *fakeTaskRepo) MarkFailed(_ context.Context, _ uuid.UUID, msg string) er
 	f.markFailedMsg = msg
 	return nil
 }
+
 func (f *fakeTaskRepo) GetByID(_ context.Context, _ uuid.UUID) (*domain.Task, error) {
 	if f.task == nil {
 		return nil, domain.ErrNotFound
 	}
 	return f.task, nil
 }
+
 func (f *fakeTaskRepo) GetByMeetingIDForUser(_ context.Context, _, _ uuid.UUID) (*domain.Task, error) {
 	if f.task == nil {
 		return nil, domain.ErrNotFound
 	}
 	return f.task, nil
 }
+
 func (f *fakeTaskRepo) ListStatusHistory(_ context.Context, _ uuid.UUID) ([]domain.StatusChange, error) {
 	return nil, nil
 }
-func (f *fakeTaskRepo) ResetStaleProcessing(_ context.Context) ([]uuid.UUID, error) {
+
+func (f *fakeTaskRepo) ResetStaleProcessing(_ context.Context, _ time.Time) ([]uuid.UUID, error) {
 	return nil, nil
 }
 func (f *fakeTaskRepo) ListPending(_ context.Context) ([]uuid.UUID, error) { return nil, nil }
-
-type fakeEnqueuer struct {
-	err      error
-	enqueued uuid.UUID
-}
-
-func (f *fakeEnqueuer) Enqueue(_ context.Context, id uuid.UUID) error {
-	if f.err != nil {
-		return f.err
-	}
-	f.enqueued = id
-	return nil
-}
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -152,19 +147,12 @@ func writeTempFile(t *testing.T, name, content string) string {
 func TestMeetingService_Load_Success(t *testing.T) {
 	meetingRepo := &fakeMeetingRepo{}
 	taskRepo := &fakeTaskRepo{}
-	enq := &fakeEnqueuer{}
-	svc := NewMeetingService(meetingRepo, taskRepo, enq, t.TempDir(), 1024*1024, discardLogger())
+	svc := NewMeetingService(meetingRepo, taskRepo, t.TempDir(), 1024*1024, discardLogger())
 
 	path := writeTempFile(t, "meeting.txt", "текст встречи")
-	m, task, alreadyLoaded, err := svc.Load(context.Background(), uuid.New(), path)
+	m, task, err := svc.Load(context.Background(), uuid.New(), path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
-	}
-	if alreadyLoaded {
-		t.Error("fresh file must not be marked as already loaded")
-	}
-	if len(m.ContentHash) != 64 {
-		t.Errorf("ContentHash = %q, want 64 hex chars", m.ContentHash)
 	}
 	if m.ID == uuid.Nil {
 		t.Error("meeting ID must be set")
@@ -172,85 +160,31 @@ func TestMeetingService_Load_Success(t *testing.T) {
 	if task.Status != domain.StatusCreated {
 		t.Errorf("task status = %q", task.Status)
 	}
-	if enq.enqueued != task.ID {
-		t.Errorf("enqueued = %s, want %s", enq.enqueued, task.ID)
-	}
 	if _, err := os.Stat(filepath.Join(svc.uploadDir, m.FilePath)); err != nil {
 		t.Errorf("uploaded copy not found: %v", err)
 	}
 }
 
-func TestMeetingService_Load_Duplicate(t *testing.T) {
-	existingID := uuid.New()
-	taskID := uuid.New()
-	meetingRepo := &fakeMeetingRepo{
-		existingByHash: &domain.Meeting{
-			ID: existingID, UserID: uuid.New(), Title: "sample",
-			OriginalFilename: "sample.txt", FilePath: "old.txt",
-		},
-	}
-	taskRepo := &fakeTaskRepo{task: &domain.Task{ID: taskID, MeetingID: existingID, Status: domain.StatusCompleted}}
-	enq := &fakeEnqueuer{}
-	svc := NewMeetingService(meetingRepo, taskRepo, enq, t.TempDir(), 1024, discardLogger())
-
-	path := writeTempFile(t, "sample.txt", "same content")
-	m, task, alreadyLoaded, err := svc.Load(context.Background(), uuid.New(), path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if !alreadyLoaded {
-		t.Error("expected alreadyLoaded=true")
-	}
-	if m.ID != existingID {
-		t.Errorf("meeting ID = %s, want %s", m.ID, existingID)
-	}
-	if task.ID != taskID {
-		t.Errorf("task ID = %s, want %s", task.ID, taskID)
-	}
-	if meetingRepo.created != nil {
-		t.Error("duplicate must not create a new meeting")
-	}
-	if enq.enqueued != uuid.Nil {
-		t.Error("duplicate must not be enqueued")
-	}
-}
-
 func TestMeetingService_Load_FileNotFound(t *testing.T) {
-	svc := NewMeetingService(&fakeMeetingRepo{}, &fakeTaskRepo{}, &fakeEnqueuer{}, t.TempDir(), 1024, discardLogger())
-	_, _, _, err := svc.Load(context.Background(), uuid.New(), filepath.Join(t.TempDir(), "nope.txt"))
+	svc := NewMeetingService(&fakeMeetingRepo{}, &fakeTaskRepo{}, t.TempDir(), 1024, discardLogger())
+	_, _, err := svc.Load(context.Background(), uuid.New(), filepath.Join(t.TempDir(), "nope.txt"))
 	if !errors.Is(err, domain.ErrInvalidArgument) {
 		t.Fatalf("err = %v, want ErrInvalidArgument", err)
 	}
 }
 
 func TestMeetingService_Load_UnsupportedExt(t *testing.T) {
-	svc := NewMeetingService(&fakeMeetingRepo{}, &fakeTaskRepo{}, &fakeEnqueuer{}, t.TempDir(), 1024, discardLogger())
+	svc := NewMeetingService(&fakeMeetingRepo{}, &fakeTaskRepo{}, t.TempDir(), 1024, discardLogger())
 	path := writeTempFile(t, "doc.pdf", "x")
-	_, _, _, err := svc.Load(context.Background(), uuid.New(), path)
+	_, _, err := svc.Load(context.Background(), uuid.New(), path)
 	if !errors.Is(err, domain.ErrInvalidArgument) {
 		t.Fatalf("err = %v, want ErrInvalidArgument", err)
 	}
 }
 
-func TestMeetingService_Load_QueueFull(t *testing.T) {
-	meetingRepo := &fakeMeetingRepo{}
-	taskRepo := &fakeTaskRepo{}
-	svc := NewMeetingService(meetingRepo, taskRepo,
-		&fakeEnqueuer{err: domain.ErrQueueFull}, t.TempDir(), 1024, discardLogger())
-
-	path := writeTempFile(t, "meeting.txt", "x")
-	_, _, _, err := svc.Load(context.Background(), uuid.New(), path)
-	if !errors.Is(err, domain.ErrQueueFull) {
-		t.Fatalf("err = %v, want ErrQueueFull", err)
-	}
-	if !taskRepo.markFailedCalled {
-		t.Error("task must be marked failed on queue overflow")
-	}
-}
-
 func TestMeetingService_List_NormalizesPagination(t *testing.T) {
 	repo := &fakeMeetingRepo{}
-	svc := NewMeetingService(repo, &fakeTaskRepo{}, &fakeEnqueuer{}, t.TempDir(), 1024, discardLogger())
+	svc := NewMeetingService(repo, &fakeTaskRepo{}, t.TempDir(), 1024, discardLogger())
 
 	if _, err := svc.List(context.Background(), uuid.New(), 0, -1); err != nil {
 		t.Fatalf("List: %v", err)
@@ -268,7 +202,7 @@ func TestMeetingService_List_NormalizesPagination(t *testing.T) {
 }
 
 func TestMeetingService_Search_EmptyQuery(t *testing.T) {
-	svc := NewMeetingService(&fakeMeetingRepo{}, &fakeTaskRepo{}, &fakeEnqueuer{}, t.TempDir(), 1024, discardLogger())
+	svc := NewMeetingService(&fakeMeetingRepo{}, &fakeTaskRepo{}, t.TempDir(), 1024, discardLogger())
 	_, err := svc.Search(context.Background(), uuid.New(), "   ")
 	if !errors.Is(err, domain.ErrInvalidArgument) {
 		t.Fatalf("err = %v, want ErrInvalidArgument", err)
@@ -277,7 +211,7 @@ func TestMeetingService_Search_EmptyQuery(t *testing.T) {
 
 func TestMeetingService_Transcript(t *testing.T) {
 	repo := &fakeMeetingRepo{transcript: "полный текст"}
-	svc := NewMeetingService(repo, &fakeTaskRepo{}, &fakeEnqueuer{}, t.TempDir(), 1024, discardLogger())
+	svc := NewMeetingService(repo, &fakeTaskRepo{}, t.TempDir(), 1024, discardLogger())
 	got, err := svc.Transcript(context.Background(), uuid.New(), uuid.New())
 	if err != nil {
 		t.Fatalf("Transcript: %v", err)

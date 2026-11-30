@@ -13,8 +13,8 @@ import (
 )
 
 const createMeeting = `-- name: CreateMeeting :one
-INSERT INTO meetings (user_id, title, original_filename, file_path, content_hash)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO meetings (user_id, title, original_filename, file_path)
+VALUES ($1, $2, $3, $4)
 RETURNING id, user_id, title, original_filename, file_path, created_at
 `
 
@@ -23,7 +23,6 @@ type CreateMeetingParams struct {
 	Title            string
 	OriginalFilename string
 	FilePath         string
-	ContentHash      *string
 }
 
 type CreateMeetingRow struct {
@@ -41,44 +40,8 @@ func (q *Queries) CreateMeeting(ctx context.Context, arg CreateMeetingParams) (C
 		arg.Title,
 		arg.OriginalFilename,
 		arg.FilePath,
-		arg.ContentHash,
 	)
 	var i CreateMeetingRow
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Title,
-		&i.OriginalFilename,
-		&i.FilePath,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const getMeetingByContentHashForUser = `-- name: GetMeetingByContentHashForUser :one
-SELECT id, user_id, title, original_filename, file_path, created_at
-FROM meetings
-WHERE user_id = $1 AND content_hash = $2
-LIMIT 1
-`
-
-type GetMeetingByContentHashForUserParams struct {
-	UserID      pgtype.UUID
-	ContentHash *string
-}
-
-type GetMeetingByContentHashForUserRow struct {
-	ID               pgtype.UUID
-	UserID           pgtype.UUID
-	Title            string
-	OriginalFilename string
-	FilePath         string
-	CreatedAt        time.Time
-}
-
-func (q *Queries) GetMeetingByContentHashForUser(ctx context.Context, arg GetMeetingByContentHashForUserParams) (GetMeetingByContentHashForUserRow, error) {
-	row := q.db.QueryRow(ctx, getMeetingByContentHashForUser, arg.UserID, arg.ContentHash)
-	var i GetMeetingByContentHashForUserRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -109,6 +72,41 @@ type GetMeetingByTaskIDRow struct {
 func (q *Queries) GetMeetingByTaskID(ctx context.Context, id pgtype.UUID) (GetMeetingByTaskIDRow, error) {
 	row := q.db.QueryRow(ctx, getMeetingByTaskID, id)
 	var i GetMeetingByTaskIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.OriginalFilename,
+		&i.FilePath,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getMeetingByTranscriptHashForUser = `-- name: GetMeetingByTranscriptHashForUser :one
+SELECT id, user_id, title, original_filename, file_path, created_at
+FROM meetings
+WHERE user_id = $1 AND transcript_hash = $2
+LIMIT 1
+`
+
+type GetMeetingByTranscriptHashForUserParams struct {
+	UserID         pgtype.UUID
+	TranscriptHash *string
+}
+
+type GetMeetingByTranscriptHashForUserRow struct {
+	ID               pgtype.UUID
+	UserID           pgtype.UUID
+	Title            string
+	OriginalFilename string
+	FilePath         string
+	CreatedAt        time.Time
+}
+
+func (q *Queries) GetMeetingByTranscriptHashForUser(ctx context.Context, arg GetMeetingByTranscriptHashForUserParams) (GetMeetingByTranscriptHashForUserRow, error) {
+	row := q.db.QueryRow(ctx, getMeetingByTranscriptHashForUser, arg.UserID, arg.TranscriptHash)
+	var i GetMeetingByTranscriptHashForUserRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,

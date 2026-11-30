@@ -80,14 +80,14 @@
 
 ## 4. Восстановление после сбоя
 
-При запуске сервиса (только для команды `load` — см. `cmd/voice-assistant/main.go`):
+При запуске фонового воркера (`voice-assistant worker` — см. `cmd/voice-assistant/main.go`):
 
-1. `TaskRepo.ResetStaleProcessing(ctx)` — переводит «зависшие» `processing` обратно в `created`,
-   возвращает их `meeting_id`.
+1. `TaskRepo.ResetStaleProcessing(ctx, cutoff)` — переводит в `created` только те
+   `processing`, у которых истёк срок владения (`updated_at < now() - MS_TASK_LEASE`),
+   и возвращает их `id`.
 2. `TaskRepo.ListPending(ctx)` — добирает задачи в статусах `created`, `transcribed`,
    `summarized`, оставшиеся с прошлого запуска.
-3. Оба набора ставятся в очередь через `WorkerPool.Enqueue`. Пользователю
-   выводится предупреждение в stderr: `[recovery] восстановлено N задач`.
+3. Оба набора ставятся в очередь ограниченного `WorkerPool`.
 
 Задачи в статусе `summarized` при рестарте попадают в очередь наравне с `created`.
 Воркер видит статус `summarized`, пропускает Speech и LLM, выполняет только
@@ -128,5 +128,5 @@
 | Прослеживаемый жизненный цикл | `status_history` фиксирует каждый переход |
 | Ошибки доступны через `status` | `processing_tasks.error_message` |
 | Терминальные статусы | `completed`, `failed` |
-| Восстановление после сбоя | `ResetStaleProcessing` + `ListPending` на старте `load` |
+| Восстановление после сбоя | `ResetStaleProcessing` + `ListPending` на старте `worker` |
 | Гарантия консистентности | Каждый переход — в транзакции |
