@@ -100,10 +100,6 @@ func process(
 		task.Status = domain.StatusProcessing
 	}
 
-	if err != nil {
-		return fail(ctx, taskRepo, taskID, fmt.Errorf("get meeting: %w", err), log)
-	}
-
 	// Транскрипция: получаем или создаём.
 	var transcript string
 	if task.Status == domain.StatusTranscribed {
@@ -120,6 +116,7 @@ func process(
 		}
 		defer f.Close()
 
+		log.Info("worker: transcribe begin", "task_id", taskID, "meeting_id", meeting.ID, "file", meeting.OriginalFilename)
 		speechCtx, cancel := context.WithTimeout(ctx, cfg.SpeechTimeout)
 		transcript, err = speech.Transcribe(speechCtx, meeting.OriginalFilename, f)
 		cancel()
@@ -153,7 +150,10 @@ func process(
 		}
 	}
 
+	log.Info("worker: transcribe done", "task_id", taskID, "meeting_id", meeting.ID)
+
 	// LLM: выжимка.
+	log.Info("worker: summarize begin", "task_id", taskID, "meeting_id", meeting.ID)
 	llmCtx, cancel := context.WithTimeout(ctx, cfg.LLMTimeout)
 	summary, err := llm.Summarize(llmCtx, transcript)
 	cancel()

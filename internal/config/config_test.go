@@ -85,6 +85,45 @@ func TestLoad_OpenRouterRequiresKeyAndModel(t *testing.T) {
 	}
 }
 
+func TestLoad_WhisperDefaults(t *testing.T) {
+	c, err := loadTestConfig(t, map[string]string{"MS_SPEECH_PROVIDER": "whisper"})
+	if err != nil {
+		t.Fatalf("LoadWithOptions: %v", err)
+	}
+	if c.WhisperBinary != "whisper-cli" {
+		t.Errorf("WhisperBinary = %q, want whisper-cli", c.WhisperBinary)
+	}
+	if c.WhisperModel != "tiny" {
+		t.Errorf("WhisperModel = %q, want tiny", c.WhisperModel)
+	}
+	if c.WhisperModelsDir != "./data/models" {
+		t.Errorf("WhisperModelsDir = %q", c.WhisperModelsDir)
+	}
+	if c.WhisperLang != "ru" {
+		t.Errorf("WhisperLang = %q, want ru", c.WhisperLang)
+	}
+}
+
+func TestLoad_WhisperOverrides(t *testing.T) {
+	c, err := loadTestConfig(t, map[string]string{
+		"MS_SPEECH_PROVIDER":    "whisper",
+		"MS_WHISPER_BINARY":     "/opt/whisper.cpp/build/bin/whisper-cli",
+		"MS_WHISPER_MODEL":      "large-v3",
+		"MS_WHISPER_MODELS_DIR": "/opt/models",
+		"MS_WHISPER_LANG":       "en",
+	})
+	if err != nil {
+		t.Fatalf("LoadWithOptions: %v", err)
+	}
+	if c.WhisperBinary != "/opt/whisper.cpp/build/bin/whisper-cli" ||
+		c.WhisperModel != "large-v3" ||
+		c.WhisperModelsDir != "/opt/models" ||
+		c.WhisperLang != "en" {
+		t.Errorf("whisper config = %q/%q/%q/%q",
+			c.WhisperBinary, c.WhisperModel, c.WhisperModelsDir, c.WhisperLang)
+	}
+}
+
 func TestLoad_InvalidConcurrency(t *testing.T) {
 	_, err := loadTestConfig(t, map[string]string{"MS_WORKER_CONCURRENCY": "0"})
 	if err == nil || !strings.Contains(err.Error(), "MS_WORKER_CONCURRENCY") {

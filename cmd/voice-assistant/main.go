@@ -56,7 +56,11 @@ func run(cfg *config.Config, log *slog.Logger) int {
 
 	// Внешние клиенты (пока mock)
 	speechClient, err := speech.New(cfg.SpeechProvider, speech.Options{
-		MockDelay: cfg.MockSpeechDelay,
+		MockDelay:        cfg.MockSpeechDelay,
+		WhisperBinary:    cfg.WhisperBinary,
+		WhisperModel:     cfg.WhisperModel,
+		WhisperModelsDir: cfg.WhisperModelsDir,
+		WhisperLang:      cfg.WhisperLang,
 	})
 	if err != nil {
 		log.Error("speech factory", "err", err)

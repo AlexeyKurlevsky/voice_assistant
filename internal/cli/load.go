@@ -31,6 +31,10 @@ func newLoadCmd(deps *Deps, userID *string, jsonOut *bool) *cobra.Command {
 
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(),
 				"meeting_id: %s\nstatus: %s\n", m.ID, t.Status)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+				"next:       запустите `voice-assistant worker` и следите за обработкой:\n")
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+				"            `voice-assistant status %s --watch`\n", m.ID)
 			return nil
 		},
 	}

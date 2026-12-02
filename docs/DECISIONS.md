@@ -61,7 +61,7 @@ API, чтобы их можно было менять и тестировать 
 разработка). Бизнес-логика не должна зависеть от конкретного провайдера.
 
 **Решение.** Интерфейсы `SpeechClient` и `LLMClient` в `application/ports.go`.
-Реализации — `infra/speech/{mock,whisper}.go` (whisper — план),
+Реализации — `infra/speech/{mock,whisper}.go` (whisper — локальный whisper.cpp),
 `infra/llm/{mock,openai_compat}.go` (OpenAI-совместимая обёртка,
 провайдер `openrouter`). Выбор — через `MS_SPEECH_PROVIDER` и
 `MS_LLM_PROVIDER` в фабриках `infra/*/factory.go`.

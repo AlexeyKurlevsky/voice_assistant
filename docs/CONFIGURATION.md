@@ -87,10 +87,25 @@ HTTP-клиент `OpenAICompat` не навешивает собственны�
 
 #### `MS_SPEECH_PROVIDER=whisper`
 
-**План, пока не реализовано.** Сейчас `speech.New("whisper", ...)`
-возвращает ошибку `not implemented yet`. Планируемые переменные:
-`MS_WHISPER_BASE_URL`, `MS_WHISPER_API_KEY`, `MS_WHISPER_MODEL`
-(OpenAI-совместимый `/audio/transcriptions`).
+Локальное распознавание речи через whisper.cpp — внешние API не
+используются. `SpeechClient.Transcribe` сохраняет аудио во временный файл,
+запускает `whisper-cli` и читает текстовый результат.
+
+| Переменная | Обязательно | По умолчанию | Описание |
+|---|---|---|---|
+| `MS_WHISPER_BINARY` | нет | `whisper-cli` | Путь к бинарнику whisper.cpp (или имя из `PATH`). |
+| `MS_WHISPER_MODEL` | нет | `tiny` | Имя модели (`tiny`, `base`, `small`, `medium`, `large-v3`, …) либо путь к `.bin`. |
+| `MS_WHISPER_MODELS_DIR` | нет | `./data/models` | Каталог с файлами `ggml-<model>.bin` (для значения-имени). |
+| `MS_WHISPER_LANG` | нет | `ru` | Язык (`ru`, `en`, `auto`, …). |
+
+`MS_WHISPER_MODEL=tiny` — самая лёгкая модель; потяжелее и точнее —
+`base`, `small`, `medium`, `large-v3`. Если передать путь с разделителем
+(например `models/ggml-base.bin` или абсолютный путь), он используется
+напрямую. Модель скачивается отдельно скриптом whisper.cpp
+(`models/download-ggml-model.sh tiny`). Без ffmpeg-сборки whisper.cpp
+принимает 16-битный WAV (16 кГц, mono) — аудио других форматов нужно
+предварительно конвертировать, например:
+`ffmpeg -i in.mp3 -ar 16000 -ac 1 -c:a pcm_s16le out.wav`.
 
 #### `MS_LLM_PROVIDER=mock`
 
@@ -151,7 +166,7 @@ HTTP-клиент `OpenAICompat` не навешивает собственны�
 | `MS_SHUTDOWN_TIMEOUT <= 0` | ошибка |
 | `MS_MAX_UPLOAD_BYTES <= 0` | ошибка |
 | `MS_SPEECH_TIMEOUT <= 0` или `MS_LLM_TIMEOUT <= 0` | ошибка |
-| `MS_SPEECH_PROVIDER` ∉ {mock, whisper} | ошибка (whisper — план) |
+| `MS_SPEECH_PROVIDER` ∉ {mock, whisper} | ошибка |
 | `MS_LLM_PROVIDER` ∉ {mock, openrouter} | ошибка |
 | `llm=openrouter`, но ключ/модель пусты | ошибка |
 
@@ -231,7 +246,8 @@ make test-integration
 
 1. LLM: установить `MS_LLM_PROVIDER=openrouter`, `MS_LLM_API_KEY`
    и `MS_LLM_MODEL` (OpenAI-совместимая обёртка уже реализована).
-2. Speech: whisper — в плане; сейчас доступен только `mock`.
+2. Speech: установить `MS_SPEECH_PROVIDER=whisper` и указать
+   `MS_WHISPER_BINARY`/`MS_WHISPER_MODEL` (локальный whisper.cpp).
 3. Перезапустить приложение.
 
 Бизнес-логика, миграции, CLI и тесты не меняются — это прямое следствие

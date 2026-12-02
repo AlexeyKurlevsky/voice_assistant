@@ -77,7 +77,7 @@ internal/
         user.go                    package repo — обёртка: sqlcgen → domain
         meeting.go
         task.go
-    speech/                        mock.go, factory.go (+ whisper в будущем)
+    speech/                        mock.go, whisper.go, factory.go
     llm/                           mock.go, openai_compat.go, factory.go
                                    (OpenAI-совместимый клиент, провайдер openrouter)
   worker/
@@ -309,7 +309,7 @@ llmClient, err := llm.New(cfg.LLMProvider, llm.Options{
 ```
 
 Фабрики в `infra/*/factory.go`. Замена реализаций — только env:
-`MS_SPEECH_PROVIDER=whisper` (план) или `MS_LLM_PROVIDER=openrouter`
+`MS_SPEECH_PROVIDER=whisper` (локальный whisper.cpp) или `MS_LLM_PROVIDER=openrouter`
 (реализовано, модель через `MS_LLM_MODEL`). Бизнес-логика не меняется.
 
 ---

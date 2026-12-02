@@ -126,6 +126,61 @@ ID          CREATED              STATUS      SNIPPET
 
 ---
 
+## Локальное распознавание речи (Whisper)
+
+Провайдер `whisper` использует локальный whisper.cpp — внешние API и ключи
+не нужны. Включение через env:
+
+```bash
+MS_SPEECH_PROVIDER=whisper
+MS_WHISPER_BINARY=whisper-cli        # путь к бинарнику или имя из PATH
+MS_WHISPER_MODEL=tiny                # модель (см. ниже)
+MS_WHISPER_MODELS_DIR=./data/models  # каталог с ggml-<model>.bin
+MS_WHISPER_LANG=ru                   # ru | en | auto
+```
+
+Модели, от лёгкой к тяжёлой: `tiny` (по умолчанию), `base`, `small`,
+`medium`, `large-v3`. Легче — быстрее и меньше памяти, тяжелее — точнее.
+
+### Скачивание и запуск
+
+```bash
+# 1. Собрать whisper.cpp (требуются cmake и C++ компилятор)
+git clone https://github.com/ggerganov/whisper.cpp
+cd whisper.cpp
+cmake -B build
+cmake --build build --config Release
+
+# 2. Скачать модель (tiny ~75 МБ; base ~142 МБ; small ~466 МБ;
+#    medium ~1.5 ГБ; large-v3 ~2.9 ГБ)
+./models/download-ggml-model.sh tiny
+
+# 3. Положить модель туда, куда смотрит сервис (из whisper.cpp:
+#    .. = корень проекта voice_assistant)
+mkdir -p ../data/models
+cp models/ggml-tiny.bin ../data/models/
+
+# 4. Сделать бинарник доступным (или указать полный путь в MS_WHISPER_BINARY)
+sudo ln -s "$(pwd)/build/bin/whisper-cli" /usr/local/bin/whisper-cli
+```
+
+После этого обычный поток: `load <audio>` создаёт задачу, `worker` распознаёт
+её локально через whisper.cpp.
+
+### Ограничения
+
+- Базовая сборка whisper.cpp принимает только 16-битный WAV (16 кГц, mono).
+  Для mp3/m4a/ogg/flac либо соберите whisper.cpp с ffmpeg
+  (`cmake -B build -DWHISPER_FFMPEG=ON`), либо сконвертируйте заранее:
+  `ffmpeg -i in.mp3 -ar 16000 -ac 1 -c:a pcm_s16le out.wav`.
+- Распознавание идёт локально на CPU: чем тяжелее модель, тем больше RAM
+  и дольше обработка одного файла. `tiny` — самая быстрая, но наименее
+  точная; для русского лучше `base`/`small` с `MS_WHISPER_LANG=ru`.
+- Файл модели скачивается вручную и в репозиторий не входит. Если его нет,
+  задача уходит в `failed` с ошибкой `model file not found`.
+
+---
+
 ## Документация
 
 | Документ | Содержание |
@@ -153,7 +208,7 @@ ID          CREATED              STATUS      SNIPPET
 | Миграции | `golang-migrate/migrate` + `embed.FS` |
 | Логи | `log/slog` (stdlib) |
 | Тесты | `stretchr/testify` |
-| Speech | `mock` (по умолчанию), `whisper` (OpenAI-совместимый) |
+| Speech | `mock` (по умолчанию), `whisper` (локальный whisper.cpp) |
 | LLM | `mock` (по умолчанию), `openrouter` (OpenAI-совместимый) |
 
 ---
