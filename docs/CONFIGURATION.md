@@ -63,6 +63,10 @@
 | `MS_SPEECH_TIMEOUT` | `120s` | Таймаут на один вызов `SpeechClient.Transcribe`. |
 | `MS_LLM_TIMEOUT` | `60s` | Таймаут на один вызов `LLMClient.Summarize` / `Answer`. |
 
+Для локального `whisper` на больших аудио `MS_SPEECH_TIMEOUT` обычно
+поднимают (например, до `30m`) — это таймаут на весь вызов транскрипции,
+включая параллельную обработку кусков (см. ниже).
+
 HTTP-клиент `OpenAICompat` не навешивает собственный deadline — он управляется
 переданным `context.Context` (воркер уже оборачивает вызов в
 `context.WithTimeout` с `MS_LLM_TIMEOUT`).
@@ -97,6 +101,8 @@ HTTP-клиент `OpenAICompat` не навешивает собственны�
 | `MS_WHISPER_MODEL` | нет | `tiny` | Имя модели (`tiny`, `base`, `small`, `medium`, `large-v3`, …) либо путь к `.bin`. |
 | `MS_WHISPER_MODELS_DIR` | нет | `./data/models` | Каталог с файлами `ggml-<model>.bin` (для значения-имени). |
 | `MS_WHISPER_LANG` | нет | `ru` | Язык (`ru`, `en`, `auto`, …). |
+| `MS_WHISPER_CHUNK_DURATION` | нет | `0` (выключено) | Длина одного куска при нарезке большого несжатого PCM WAV. |
+| `MS_WHISPER_CHUNK_CONCURRENCY` | нет | `2` | Сколько кусков распознавать одновременно. |
 
 `MS_WHISPER_MODEL=tiny` — самая лёгкая модель; потяжелее и точнее —
 `base`, `small`, `medium`, `large-v3`. Если передать путь с разделителем
@@ -106,6 +112,16 @@ HTTP-клиент `OpenAICompat` не навешивает собственны�
 принимает 16-битный WAV (16 кГц, mono) — аудио других форматов нужно
 предварительно конвертировать, например:
 `ffmpeg -i in.mp3 -ar 16000 -ac 1 -c:a pcm_s16le out.wav`.
+
+#### Нарезка больших WAV
+
+Если `MS_WHISPER_CHUNK_DURATION > 0`, `Whisper.Transcribe` для несжатого
+PCM WAV длиннее одного куска режет файл на части прямо в воркере (без
+ffmpeg и без изменений в БД), распознаёт их параллельно с ограничением
+`MS_WHISPER_CHUNK_CONCURRENCY` и склеивает тексты в порядке исходного аудио.
+Форматы, которые нельзя нарезать без перекодирования (mp3, m4a, ogg,
+flac, не-PCM WAV и т. п.),
+обрабатываются целиком одним вызовом whisper-cli.
 
 #### `MS_LLM_PROVIDER=mock`
 
@@ -166,6 +182,8 @@ HTTP-клиент `OpenAICompat` не навешивает собственны�
 | `MS_SHUTDOWN_TIMEOUT <= 0` | ошибка |
 | `MS_MAX_UPLOAD_BYTES <= 0` | ошибка |
 | `MS_SPEECH_TIMEOUT <= 0` или `MS_LLM_TIMEOUT <= 0` | ошибка |
+| `MS_WHISPER_CHUNK_DURATION < 0` | ошибка |
+| `MS_WHISPER_CHUNK_CONCURRENCY <= 0` | ошибка |
 | `MS_SPEECH_PROVIDER` ∉ {mock, whisper} | ошибка |
 | `MS_LLM_PROVIDER` ∉ {mock, openrouter} | ошибка |
 | `llm=openrouter`, но ключ/модель пусты | ошибка |
@@ -195,8 +213,8 @@ MS_JOB_QUEUE_CAPACITY=100
 MS_SHUTDOWN_TIMEOUT=10s
 
 # --- Таймауты внешних шагов ---
-MS_SPEECH_TIMEOUT=120s
-MS_LLM_TIMEOUT=60s
+MS_SPEECH_TIMEOUT=30m
+MS_LLM_TIMEOUT=180s
 
 # --- Провайдеры ---
 MS_SPEECH_PROVIDER=mock
@@ -204,6 +222,14 @@ MS_LLM_PROVIDER=mock
 
 # --- Speech: mock ---
 MS_MOCK_SPEECH_DELAY=2s
+
+# --- Speech: локальный whisper.cpp ---
+MS_WHISPER_BINARY=whisper-cli
+MS_WHISPER_MODEL=tiny
+MS_WHISPER_MODELS_DIR=./data/models
+MS_WHISPER_LANG=ru
+MS_WHISPER_CHUNK_DURATION=10m
+MS_WHISPER_CHUNK_CONCURRENCY=2
 
 # --- LLM: OpenRouter ---
 MS_LLM_BASE_URL=https://openrouter.ai/api/v1

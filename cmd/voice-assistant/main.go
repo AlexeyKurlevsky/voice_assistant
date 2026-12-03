@@ -61,6 +61,9 @@ func run(cfg *config.Config, log *slog.Logger) int {
 		WhisperModel:     cfg.WhisperModel,
 		WhisperModelsDir: cfg.WhisperModelsDir,
 		WhisperLang:      cfg.WhisperLang,
+		ChunkDuration:    cfg.WhisperChunkDuration,
+		ChunkConcurrency: cfg.WhisperChunkConcurrency,
+		Logger:           log,
 	})
 	if err != nil {
 		log.Error("speech factory", "err", err)

@@ -2,6 +2,7 @@ package speech
 
 import (
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/AlexeyKurlevsky/voice_assistant/internal/application"
@@ -18,6 +19,15 @@ type Options struct {
 	WhisperModel     string
 	WhisperModelsDir string
 	WhisperLang      string
+
+	// ChunkDuration — длительность куска при нарезке больших WAV;
+	// 0 отключает нарезку.
+	ChunkDuration time.Duration
+	// ChunkConcurrency — количество параллельно распознаваемых кусков.
+	ChunkConcurrency int
+
+	// Logger — структурированный логгер (для прогресса нарезки).
+	Logger *slog.Logger
 }
 
 // New выбирает реализацию application.SpeechClient по имени провайдера.
@@ -29,7 +39,13 @@ func New(provider string, opts Options) (application.SpeechClient, error) {
 	case "mock":
 		return NewMock(opts.MockDelay), nil
 	case "whisper":
-		return NewWhisper(opts.WhisperBinary, opts.WhisperModel, opts.WhisperModelsDir, opts.WhisperLang)
+		w, err := NewWhisper(opts.WhisperBinary, opts.WhisperModel, opts.WhisperModelsDir, opts.WhisperLang)
+		if err != nil {
+			return nil, err
+		}
+		w.SetChunking(opts.ChunkDuration, opts.ChunkConcurrency)
+		w.SetLogger(opts.Logger)
+		return w, nil
 	default:
 		return nil, fmt.Errorf("speech factory: unknown provider %q", provider)
 	}

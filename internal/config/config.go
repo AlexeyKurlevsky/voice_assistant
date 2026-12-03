@@ -36,6 +36,12 @@ type Config struct {
 	WhisperModelsDir string
 	WhisperLang      string
 
+	// WhisperChunkDuration — длительность одного куска при нарезке больших
+	// WAV перед распознаванием. 0 отключает нарезку.
+	WhisperChunkDuration time.Duration
+	// WhisperChunkConcurrency — сколько кусков распознавать одновременно.
+	WhisperChunkConcurrency int
+
 	LLMBaseURL string
 	LLMAPIKey  string
 	LLMModel   string
@@ -74,32 +80,34 @@ func LoadWithOptions(opts LoadOptions) (*Config, error) {
 	}
 
 	c := &Config{
-		DBDSN:              os.Getenv("MS_DB_DSN"),
-		DBMaxConns:         int32(getEnvInt("MS_DB_MAX_CONNS", 10)),
-		MigrateOnStart:     getEnvBool("MS_MIGRATE_ON_START", true),
-		UploadDir:          getEnv("MS_UPLOAD_DIR", "./data/uploads"),
-		MaxUploadBytes:     int64(getEnvInt("MS_MAX_UPLOAD_BYTES", 100*1024*1024)),
-		WorkerConcurrency:  getEnvInt("MS_WORKER_CONCURRENCY", 3),
-		JobQueueCapacity:   getEnvInt("MS_JOB_QUEUE_CAPACITY", 100),
-		WorkerPollInterval: getEnvDuration("MS_WORKER_POLL_INTERVAL", time.Second),
-		TaskLease:          getEnvDuration("MS_TASK_LEASE", 5*time.Minute),
-		ShutdownTimeout:    getEnvDuration("MS_SHUTDOWN_TIMEOUT", 10*time.Second),
-		SpeechTimeout:      getEnvDuration("MS_SPEECH_TIMEOUT", 120*time.Second),
-		LLMTimeout:         getEnvDuration("MS_LLM_TIMEOUT", 60*time.Second),
-		SpeechProvider:     getEnv("MS_SPEECH_PROVIDER", "mock"),
-		LLMProvider:        getEnv("MS_LLM_PROVIDER", "mock"),
-		WhisperBinary:      getEnv("MS_WHISPER_BINARY", "whisper-cli"),
-		WhisperModel:       getEnv("MS_WHISPER_MODEL", "tiny"),
-		WhisperModelsDir:   getEnv("MS_WHISPER_MODELS_DIR", "./data/models"),
-		WhisperLang:        getEnv("MS_WHISPER_LANG", "ru"),
-		LLMBaseURL:         getEnv("MS_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
-		LLMAPIKey:          os.Getenv("MS_LLM_API_KEY"),
-		LLMModel:           getEnv("MS_LLM_MODEL", ""),
-		MockSpeechDelay:    getEnvDuration("MS_MOCK_SPEECH_DELAY", 2*time.Second),
-		MockLLMDelay:       getEnvDuration("MS_MOCK_LLM_DELAY", 1*time.Second),
-		Token:              token,
-		LogLevel:           getEnv("MS_LOG_LEVEL", "info"),
-		LogFormat:          getEnv("MS_LOG_FORMAT", "text"),
+		DBDSN:                   os.Getenv("MS_DB_DSN"),
+		DBMaxConns:              int32(getEnvInt("MS_DB_MAX_CONNS", 10)),
+		MigrateOnStart:          getEnvBool("MS_MIGRATE_ON_START", true),
+		UploadDir:               getEnv("MS_UPLOAD_DIR", "./data/uploads"),
+		MaxUploadBytes:          int64(getEnvInt("MS_MAX_UPLOAD_BYTES", 100*1024*1024)),
+		WorkerConcurrency:       getEnvInt("MS_WORKER_CONCURRENCY", 3),
+		JobQueueCapacity:        getEnvInt("MS_JOB_QUEUE_CAPACITY", 100),
+		WorkerPollInterval:      getEnvDuration("MS_WORKER_POLL_INTERVAL", time.Second),
+		TaskLease:               getEnvDuration("MS_TASK_LEASE", 5*time.Minute),
+		ShutdownTimeout:         getEnvDuration("MS_SHUTDOWN_TIMEOUT", 10*time.Second),
+		SpeechTimeout:           getEnvDuration("MS_SPEECH_TIMEOUT", 120*time.Second),
+		LLMTimeout:              getEnvDuration("MS_LLM_TIMEOUT", 60*time.Second),
+		SpeechProvider:          getEnv("MS_SPEECH_PROVIDER", "mock"),
+		LLMProvider:             getEnv("MS_LLM_PROVIDER", "mock"),
+		WhisperBinary:           getEnv("MS_WHISPER_BINARY", "whisper-cli"),
+		WhisperModel:            getEnv("MS_WHISPER_MODEL", "tiny"),
+		WhisperModelsDir:        getEnv("MS_WHISPER_MODELS_DIR", "./data/models"),
+		WhisperLang:             getEnv("MS_WHISPER_LANG", "ru"),
+		WhisperChunkDuration:    getEnvDuration("MS_WHISPER_CHUNK_DURATION", 0),
+		WhisperChunkConcurrency: getEnvInt("MS_WHISPER_CHUNK_CONCURRENCY", 2),
+		LLMBaseURL:              getEnv("MS_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+		LLMAPIKey:               os.Getenv("MS_LLM_API_KEY"),
+		LLMModel:                getEnv("MS_LLM_MODEL", ""),
+		MockSpeechDelay:         getEnvDuration("MS_MOCK_SPEECH_DELAY", 2*time.Second),
+		MockLLMDelay:            getEnvDuration("MS_MOCK_LLM_DELAY", 1*time.Second),
+		Token:                   token,
+		LogLevel:                getEnv("MS_LOG_LEVEL", "info"),
+		LogFormat:               getEnv("MS_LOG_FORMAT", "text"),
 	}
 
 	if c.DBDSN == "" {
@@ -125,6 +133,12 @@ func LoadWithOptions(opts LoadOptions) (*Config, error) {
 	}
 	if c.SpeechTimeout <= 0 || c.LLMTimeout <= 0 {
 		return nil, fmt.Errorf("config: MS_SPEECH_TIMEOUT and MS_LLM_TIMEOUT must be > 0")
+	}
+	if c.WhisperChunkDuration < 0 {
+		return nil, fmt.Errorf("config: MS_WHISPER_CHUNK_DURATION must be >= 0")
+	}
+	if c.WhisperChunkConcurrency <= 0 {
+		return nil, fmt.Errorf("config: MS_WHISPER_CHUNK_CONCURRENCY must be > 0")
 	}
 	switch c.SpeechProvider {
 	case "mock", "whisper":

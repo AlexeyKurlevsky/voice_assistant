@@ -137,6 +137,8 @@ MS_WHISPER_BINARY=whisper-cli        # путь к бинарнику или и�
 MS_WHISPER_MODEL=tiny                # модель (см. ниже)
 MS_WHISPER_MODELS_DIR=./data/models  # каталог с ggml-<model>.bin
 MS_WHISPER_LANG=ru                   # ru | en | auto
+MS_WHISPER_CHUNK_DURATION=10m        # нарезать большой WAV на куски (0 — выключено)
+MS_WHISPER_CHUNK_CONCURRENCY=2       # сколько кусков распознавать параллельно
 ```
 
 Модели, от лёгкой к тяжёлой: `tiny` (по умолчанию), `base`, `small`,
@@ -176,6 +178,10 @@ sudo ln -s "$(pwd)/build/bin/whisper-cli" /usr/local/bin/whisper-cli
 - Распознавание идёт локально на CPU: чем тяжелее модель, тем больше RAM
   и дольше обработка одного файла. `tiny` — самая быстрая, но наименее
   точная; для русского лучше `base`/`small` с `MS_WHISPER_LANG=ru`.
+- Большой несжатый PCM WAV (длиннее `MS_WHISPER_CHUNK_DURATION`)
+  автоматически режется на куски, которые распознаются параллельно, а
+  затем склеиваются по порядку. Для длинных вебинаров поднимите
+  `MS_SPEECH_TIMEOUT` (например, до `30m`).
 - Файл модели скачивается вручную и в репозиторий не входит. Если его нет,
   задача уходит в `failed` с ошибкой `model file not found`.
 
