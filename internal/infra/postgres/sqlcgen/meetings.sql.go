@@ -209,7 +209,7 @@ SELECT m.id, m.title, m.created_at, t.status,
 ts_headline('simple',
             COALESCE(s.text, tr.text),
             websearch_to_tsquery('simple', $1::text),
-            'MaxFragments=1,MaxWords=15')::text AS snippet
+            'MaxFragments=1,MinWords=5,MaxWords=15')::text AS snippet
 FROM meetings m
 JOIN processing_tasks t ON t.meeting_id = m.id
 LEFT JOIN summaries s   ON s.meeting_id = m.id
