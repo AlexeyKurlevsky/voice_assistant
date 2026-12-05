@@ -37,3 +37,4 @@ go.work.sum
 bin/*
 testdata/*
 data/*
+!data/example.webm
