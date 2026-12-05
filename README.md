@@ -236,3 +236,9 @@ make lint               # go vet
 ```
 
 ---
+
+# Пример работы
+
+<video controls width="720">
+  <source src="https://cdn.jsdelivr.net/gh/AlexeyKurlevsky/voice_assistant@deve/voice_assistant" type="video/webm">
+</video>
