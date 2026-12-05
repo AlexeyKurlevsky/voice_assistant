@@ -239,6 +239,4 @@ make lint               # go vet
 
 # Пример работы
 
-<video controls width="720">
-  <source src="https://cdn.jsdelivr.net/gh/AlexeyKurlevsky/voice_assistant@deve/voice_assistant" type="video/webm">
-</video>
+<video controls width="720" src="https://raw.githubusercontent.com/AlexeyKurlevsky/voice_assistant/develop/data/example.webm"></video>
