@@ -122,3 +122,39 @@ func TestWorkerPool_LimitConcurrency(t *testing.T) {
 		t.Errorf("expected parallel execution, max = %d", maxSeen.Load())
 	}
 }
+
+// TestWorkerPool_ErrorDoesNotStopOthers — мини-нагрузочный тест: 2000 задач,
+// каждая десятая возвращает ошибку. Пул обязан обработать все задачи — ошибка
+// одной задачи не должна останавливать остальные.
+func TestWorkerPool_ErrorDoesNotStopOthers(t *testing.T) {
+	const (
+		workers = 4
+		total   = 2000
+	)
+
+	var processed atomic.Int64
+	process := func(_ context.Context, _ uuid.UUID) error {
+		n := processed.Add(1)
+		if n%10 == 0 {
+			return errors.New("simulated failure")
+		}
+		return nil
+	}
+
+	pool := NewWorkerPool(workers, total, process, discardLogger())
+	ctx := context.Background()
+	pool.Start(ctx)
+
+	for i := 0; i < total; i++ {
+		if err := pool.Enqueue(ctx, uuid.New()); err != nil {
+			t.Fatalf("Enqueue %d: %v", i, err)
+		}
+	}
+	if err := pool.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	if got := processed.Load(); got != total {
+		t.Fatalf("processed = %d, want %d: a failed task must not stop the pool", got, total)
+	}
+}

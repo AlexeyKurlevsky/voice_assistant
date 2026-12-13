@@ -228,7 +228,7 @@ infra ──► application, domain      (инверсия: application объя
 
 ---
 
-# 4. Инженерная зрелость
+# 4. Инженерная зрелость: production-ready
 
 - **Модель статусов:** 6 статусов + `CHECK`, терминальные `completed` / `failed`;
   каждый переход — в транзакции с записью в `status_history`.
@@ -245,6 +245,32 @@ infra ──► application, domain      (инверсия: application объя
 
 <!--
 Всё это — не «на будущее», а в коде. Показать repo/task.go и cmd/main.go.
+-->
+
+---
+
+# 4. Нагрузка и производительность
+
+Измерено бенчмарками в этом репозитории (`make bench`):
+
+| Бенчмарк | Результат |
+|---|---|
+| `WorkerPool_Throughput` — 10 000 задач, 8 воркеров | ~5.5 мс на батч ≈ 1.8 млн задач/с |
+| `WorkerPool_EnqueueProcess` — постановка в очередь | ~0.49 мкс/задача, 1 alloc |
+| `MeetingService_Load` — загрузка файла 1 МБ | ~2.4 мс, 20 allocs |
+| `OpenAICompat_MarshalRequest` — запрос к LLM | ~0.14 мс |
+| `OpenAICompat_ParseResponse` — разбор ответа LLM | ~0.97 мкс, 0 allocs |
+
+- **Пул — не бутылочное горлышко:** очередь и воркеры прогоняют миллионы задач в
+  секунду; реальный потолок — внешние Speech/LLM, и именно они ограничены
+  таймаутами и параллелизмом.
+- **Ошибки не валят сервис:** `TestWorkerPool_ErrorDoesNotStopOthers` — 2000 задач,
+  каждая 10-я падает, обрабатываются все 2000.
+
+<!--
+Запустить live: make bench. Цифры сняты на этом ноутбуке и пересчитываются за
+секунды. Акцент — производительность измерена и воспроизводима, а не абсолютные
+числа.
 -->
 
 ---
@@ -276,29 +302,42 @@ users ──< chat_messages ──< meetings
 
 # 5. Асинхронная обработка и конкурентность
 
+Как это работает, по шагам:
+
+1. `load <file>` только сохраняет встречу и задачу в БД со статусом `created`
+   и сразу отвечает. Распознавание не ждёт.
+2. Отдельный процесс `worker` раз в секунду спрашивает БД: «есть незавершённые
+   задачи?» и забирает их ID.
+3. Задачи разбирает фиксированное число воркеров — по умолчанию **3 штуки**.
+   Больше трёх одновременно не запускается.
+4. Каждая задача проходит цепочку: транскрипция → выжимка → `completed`.
+   На каждый внешний шаг (Speech и LLM) навешан свой таймаут.
+
 ```
-WorkerPool:
-  jobs chan uuid.UUID   (buffer = MS_JOB_QUEUE_CAPACITY)
-  N воркеров            (MS_WORKER_CONCURRENCY, default 3)
-  Enqueue — неблокирующий select с default
+load:    файл → БД (created) → ответ          ← мгновенно
+worker:  каждую секунду SELECT → 3 воркера → транскрипция → выжимка → completed
 ```
 
-- **Ограничение:** одновременно работают ≤ N задач; в «полёте» максимум
-  `N + capacity`. Остальные остаются в БД и подхватываются следующим опросом —
-  `load` не блокируется, goroutine не плодятся бесконтрольно.
-- **Backpressure:** переполненный канал → `ErrQueueFull`, задача остаётся в БД.
-- **Per-task context:** `context.WithTimeout` на Speech и LLM; отмена корневого
-  контекста прерывает текущий шаг.
-- **Recovery:** `ResetStaleProcessing` сбрасывает только «просроченные»
-  `processing`-задачи (`updated_at < now() - lease`) — чужую свежую работу не трогает.
+Если все 3 воркера заняты, новые задачи просто остаются в БД и будут взяты
+на следующем круге — пользователь этого не замечает.
 
 <!--
-Показать internal/application/worker_pool.go: NewWorkerPool, Enqueue, Stop.
+Подробный разбор — docs/ASYNC.md. На слайде держать простую историю: load не
+ждёт, обработку делает отдельный worker, параллелизм ограничен тремя воркерами.
 -->
 
 ---
 
 # 5. Проверка конкурентного кода
+
+Как закрыты пункты требования ТЗ:
+
+| Пункт ТЗ | Чем проверяем | Где |
+|---|---|---|
+| Data race | `go test -race ./...` — зелёный | весь проект |
+| Лимит параллелизма | `TestWorkerPool_LimitConcurrency` — атомарный счётчик ≤ N | `worker_pool_test.go` |
+| Timeout / cancellation | `TestMock_RespectsContext`, `TestOpenAICompat_ContextCanceled(_MidFlight)` | `speech`, `llm` |
+| Гонки на закрытии канала | `TestWorkerPool_ConcurrentEnqueueStop`, `_Stop_Idempotent`, `_Enqueue_AfterStop` | `worker_pool_test.go` |
 
 Фактический прогон в этой репозитории:
 
@@ -313,11 +352,9 @@ ok  .../internal/infra/speech   6.069s
 ok  .../internal/worker         1.022s
 ```
 
-- `TestWorkerPool_LimitConcurrency` — атомарный счётчик подтверждает лимит
-  параллелизма.
-- `TestWorkerPool_ConcurrentEnqueueStop`, `_Stop_Idempotent`,
-  `_Enqueue_AfterStop` — нет гонок на закрытии канала.
-- Отмена: `TestMock_RespectsContext`, `TestOpenAICompat_ContextCanceled(_MidFlight)`.
+Timeout отдельным тестом по имени не выделен: таймауты задаются
+`context.WithTimeout` на каждый шаг, а проверяются теми же тестами отмены —
+отмена контекста обязана прервать `Transcribe`/`Summarize`.
 
 <!--
 Показать вывод live, а не только слайд. go test ./... и go vet ./... тоже зелёные.

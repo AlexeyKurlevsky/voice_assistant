@@ -104,6 +104,8 @@ go test -race ./...
 - отмена контекста: `TestMock_RespectsContext` (speech/llm),
   `TestOpenAICompat_ContextCanceled` и `TestOpenAICompat_ContextCanceledMidFlight`.
 - `TestWorkerPool_Stop_Idempotent`, `TestWorkerPool_Enqueue_AfterStop`.
+- `TestWorkerPool_ErrorDoesNotStopOthers` — 2000 задач, каждая 10-я возвращает
+  ошибку; пул обрабатывает все 2000 и не останавливается на первой ошибке.
 
 Тесты на утечку горутин и полный graceful shutdown — опционально,
 описаны ниже в плане.
@@ -177,14 +179,15 @@ test-integration:
 CLI-проекта (HTTP-`/debug/pprof` тут не к чему привязать). Покрыты
 CPU-нагруженные пути без внешних зависимостей:
 
-- `internal/application` — `BenchmarkFileSHA256`,
-  `BenchmarkMeetingService_Load`, `BenchmarkWorkerPool_EnqueueProcess`;
+- `internal/application` — `BenchmarkMeetingService_Load`,
+  `BenchmarkWorkerPool_EnqueueProcess`, `BenchmarkWorkerPool_Throughput`;
 - `internal/infra/llm` — `BenchmarkOpenAICompat_MarshalRequest`,
   `BenchmarkOpenAICompat_ParseResponse`.
 
 Снять профиль:
 
 ```bash
+make bench         # go test -bench . -benchmem (нагрузка/производительность)
 make profile-cpu    # go test -bench . -cpuprofile → go tool pprof -top
 make profile-mem    # то же для -memprofile
 ```
